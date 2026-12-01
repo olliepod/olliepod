@@ -7,6 +7,7 @@ import LogoutButton from "./LogoutButton";
 
 const NAV_LINKS = [
   { href: "/", label: "Dashboard" },
+  { href: "/listing", label: "Whatnot Listings" },
   { href: "/inventory", label: "Inventory" },
   { href: "/intake", label: "Log Intake" },
   { href: "/needs-wash", label: "Needs Wash" },

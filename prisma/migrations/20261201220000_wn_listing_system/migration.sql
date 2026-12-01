@@ -146,16 +146,13 @@ CREATE TABLE "WnPhoto" (
 CREATE UNIQUE INDEX "WnItem_barcodeId_key" ON "WnItem"("barcodeId");
 
 -- CreateIndex
-CREATE INDEX "WnItem_batchId_idx" ON "WnItem"("batchId");
+CREATE INDEX "WnItem_batchId_stackPosition_idx" ON "WnItem"("batchId", "stackPosition");
 
 -- CreateIndex
 CREATE INDEX "WnItem_status_idx" ON "WnItem"("status");
 
 -- CreateIndex
 CREATE INDEX "WnItem_seriesCode_numberValue_numberSuffix_idx" ON "WnItem"("seriesCode", "numberValue", "numberSuffix");
-
--- CreateIndex
-CREATE UNIQUE INDEX "WnItem_batchId_stackPosition_key" ON "WnItem"("batchId", "stackPosition");
 
 -- CreateIndex
 CREATE INDEX "WnPhoto_batchId_position_idx" ON "WnPhoto"("batchId", "position");
