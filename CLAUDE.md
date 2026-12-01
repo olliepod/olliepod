@@ -4,7 +4,8 @@
 
 We are adding a Whatnot listing system to OlliePod, phase by phase.
 
-**Current phase: Phase 1 (wipe, batch intake, review, AI listing text) — in progress (started 2026-12-01). Built: schema, builders, intake, grouping, AI reading, review, measurements, wipe page. Still to build: item numbering + finalize/un-finalize (switch to Opus 5.5 xhigh first). Phase 0 passed 2026-12-01.**
+**Current phase: Phase 1 (wipe, batch intake, review, AI listing text) — built 2026-12-01, waiting for Ollie's pass (checklist in the Phase 1 hand-off). Do not start Phase 2 until she reports a pass. Phase 0 passed 2026-12-01.**
+
 Update this line at the start and end of every phase.
 
 Read these before writing code, at the start of every phase, and after any context compaction:
