@@ -13,6 +13,7 @@ const Body = z.object({
   width: z.number().int().positive().nullish(),
   height: z.number().int().positive().nullish(),
   isSeparator: z.boolean(),
+  itemId: z.string().min(1).nullish(),
 });
 
 export async function POST(request: NextRequest) {
@@ -34,6 +35,7 @@ export async function POST(request: NextRequest) {
     width: b.width,
     height: b.height,
     isSeparator: b.isSeparator,
+    itemId: b.itemId,
   });
   return NextResponse.json({ id: photo.id });
 }

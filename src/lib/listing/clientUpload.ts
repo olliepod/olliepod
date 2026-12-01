@@ -59,7 +59,7 @@ async function withRetry<T>(fn: () => Promise<T>): Promise<T> {
  * changes. Resolves when every file is done, skipped or failed. Failed files can be retried by
  * calling this again with the same files (finished ones are skipped).
  */
-export async function uploadFiles(batchId: string, files: File[], onUpdate: (states: UploadState[]) => void): Promise<UploadState[]> {
+export async function uploadFiles(batchId: string, files: File[], onUpdate: (states: UploadState[]) => void, options: { itemId?: string } = {}): Promise<UploadState[]> {
   const states: UploadState[] = files.map((f) => ({ key: clientKeyFor(f), name: f.name, status: "queued", progress: 0 }));
   const emit = () => onUpdate(states.map((s) => ({ ...s })));
   emit();
@@ -119,6 +119,7 @@ export async function uploadFiles(batchId: string, files: File[], onUpdate: (sta
             width: photo.width,
             height: photo.height,
             isSeparator: photo.isSeparator,
+            itemId: options.itemId ?? null,
           }),
         );
         st.status = "done";

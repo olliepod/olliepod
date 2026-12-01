@@ -106,12 +106,16 @@ export interface RegisterPhotoInput {
   width?: number | null;
   height?: number | null;
   isSeparator: boolean;
+  /** Set when a photo is added straight to an item (add or retake on the review screen). */
+  itemId?: string | null;
 }
 
 /**
- * Inserts a photo into the batch's order: before the first unassigned photo that sorts after it
- * (capture time, then modified time, then filename), else at the end. Manual reorders are
- * respected because only neighbours are compared. An advisory lock keeps parallel uploads safe.
+ * Position means: order among the ungrouped photos while a photo has no item, and order inside
+ * the item once it has one. A new ungrouped photo is inserted before the first ungrouped photo
+ * that sorts after it (capture time, then modified time, then filename), else at the end, so
+ * manual reorders are respected (only neighbours are compared). A photo added straight to an item
+ * goes to the end of that item. An advisory lock keeps parallel uploads safe.
  */
 export async function registerPhoto(input: RegisterPhotoInput) {
   return prisma.$transaction(async (tx) => {
@@ -119,17 +123,26 @@ export async function registerPhoto(input: RegisterPhotoInput) {
     const existing = await tx.wnPhoto.findUnique({ where: { batchId_clientKey: { batchId: input.batchId, clientKey: input.clientKey } } });
     if (existing && !existing.deletedAt) return existing;
 
-    const photos = await tx.wnPhoto.findMany({
-      where: { batchId: input.batchId, deletedAt: null },
-      orderBy: { position: "asc" },
-      select: { id: true, position: true, itemId: true, capturedAt: true, fileModifiedAt: true, fileName: true },
-    });
-    const probe = { id: "new", capturedAt: input.capturedAt, fileModifiedAt: input.fileModifiedAt, fileName: input.fileName };
-    // Only photos not yet grouped take part in ordering; grouped ones keep their place.
-    const idx = photos.findIndex((p) => p.itemId === null && comparePhotos(probe, p) < 0);
-    const position = idx === -1 ? (photos.length ? photos[photos.length - 1].position + 1 : 0) : photos[idx].position;
-    if (idx !== -1) {
-      await tx.wnPhoto.updateMany({ where: { batchId: input.batchId, deletedAt: null, position: { gte: position } }, data: { position: { increment: 1 } } });
+    let position: number;
+    let itemId: string | null = null;
+    if (input.itemId) {
+      const item = await tx.wnItem.findUnique({ where: { id: input.itemId } });
+      if (!item || item.batchId !== input.batchId) throw new Error("That item is not in this batch.");
+      itemId = item.id;
+      const last = await tx.wnPhoto.aggregate({ where: { itemId, deletedAt: null }, _max: { position: true } });
+      position = (last._max.position ?? -1) + 1;
+    } else {
+      const loose = await tx.wnPhoto.findMany({
+        where: { batchId: input.batchId, itemId: null, deletedAt: null },
+        orderBy: { position: "asc" },
+        select: { id: true, position: true, capturedAt: true, fileModifiedAt: true, fileName: true },
+      });
+      const probe = { id: "new", capturedAt: input.capturedAt, fileModifiedAt: input.fileModifiedAt, fileName: input.fileName };
+      const idx = loose.findIndex((p) => comparePhotos(probe, p) < 0);
+      position = idx === -1 ? (loose.length ? loose[loose.length - 1].position + 1 : 0) : loose[idx].position;
+      if (idx !== -1) {
+        await tx.wnPhoto.updateMany({ where: { batchId: input.batchId, itemId: null, deletedAt: null, position: { gte: position } }, data: { position: { increment: 1 } } });
+      }
     }
     const data = {
       fileName: input.fileName ?? null,
@@ -140,6 +153,7 @@ export async function registerPhoto(input: RegisterPhotoInput) {
       width: input.width ?? null,
       height: input.height ?? null,
       position,
+      itemId,
       deletedAt: null,
     };
     if (existing) return tx.wnPhoto.update({ where: { id: existing.id }, data });
