@@ -1,0 +1,182 @@
+# Whatnot Seller API — verified notes
+
+Verified against the live API with Ollie's personal access token during Phase 0 (started 2026-12-01).
+Trust this file over the public docs. Each fact says how it was verified: **live** (real call, response
+shown) or **docs** (OpenAPI `2.0.0` at `https://developers.whatnot.com/api-reference/openapi.json`, not
+yet exercised). Seller-identifying values (user id, username) are left out on purpose.
+
+Status: steps 1–3 and 5 (draft edits) done. Steps 4, 5 (in-show edits), 6 and 7 wait on Ollie's two test shows.
+
+## Basics
+
+| Fact | Value | Source |
+| --- | --- | --- |
+| Base URL | `https://api.whatnot.com/seller-api/rest/v2` | live |
+| Auth | `Authorization: Bearer wn_pat_tk_…` (personal access token). Webhook secrets (`wn_wh_…`) do **not** work for API calls: 401 `unauthenticated`. | live |
+| Scopes | Products use the **inventory** scopes: `read:inventory` / `write:inventory` (create, update, delete products and variants, dimension profiles). Plus `write:merchandising`, `read:shows`, `read:orders`, `read:reports`, `read:shipments`. Write includes read. | docs |
+| Rate limit | 10 req/s per seller per app. Headers on every counted response: `ratelimit-limit: 10, 10;w=1`, `ratelimit-remaining: 9`, `ratelimit-reset: 1`. 429 adds `Retry-After` (seconds). A 401 carries no rate-limit headers. | live (headers), docs (429) |
+| Errors | RFC 9457 `application/problem+json` with `type`, `title`, `status`, `detail`, often `param`. Example below. Body-shape validation errors are `{ "detail": [{ "loc", "msg", "type" }] }`. | live |
+| Request id | Send `X-Request-ID` to set your own; quote it to Whatnot support. | docs |
+| Pagination | `limit` (max 50), `cursor`, `reverse`. Response `{ "data": [...], "next_cursor": "…" | null }`. | live |
+
+```json
+// PATCH /products/{id} with {"title": ""}  → 422
+{"type":"invalid-parameter","title":"Invalid parameter","status":422,"detail":"Value error, title cannot be blank","param":"title"}
+```
+
+### Cloud session networking
+
+- The default cloud environment blocked `api.whatnot.com` and `developers.whatnot.com` (proxy 403). The **OlliePod** environment allows them, plus `api.anthropic.com`, `api.vercel.com` and `vercel.com`. Backblaze B2 and Neon hosts are **not** allowed yet (exact hostnames unknown).
+- The Whatnot token is a network secret on the OlliePod environment: the proxy injects it, the session never sees it. Scripts send a placeholder token.
+- Node's built-in `fetch` ignores `HTTPS_PROXY`; run probe scripts with `NODE_USE_ENV_PROXY=1` (done by `npm run whatnot:probe`), otherwise the request skips the proxy and gets 401.
+
+## Accounts and lookups
+
+**`GET /users/me`** (live) → 200 with `id`, `username`, `display_name`, `image`, `seller_currency` (`"USD"`), `country_code`, `can_go_live` (`true`).
+
+**`GET /shipping/dimension_profiles`** (live). Ollie's profile is named **`Reduced`** (not all caps), so match the name case-insensitively:
+
+```json
+{"data":[
+  {"id":"3726209","name":"Reduced","weight":{"value":15,"unit":"ounce"},"dimensions":null,"ownership":"seller","active":true},
+  {"id":"2596629","name":"10 ITEMS","weight":{"value":8,"unit":"ounce"},"dimensions":null,"ownership":"seller","active":true}
+],"next_cursor":null}
+```
+
+Only the seller's own active profiles are listed. Whatnot-owned presets (e.g. `123059` "0-1 oz") do not appear here but do appear on products.
+
+**`GET /shows?status=scheduled`** (live) → `id` (UUID), `title`, `url`, `description`, `status` (`scheduled|live|stopped|ended|cancelled`), `visibility` (`public|private`), `scheduled_start_at`, `ended_at`, `thumbnail`, `created_at`, `updated_at`. Default status filter is `scheduled`.
+
+## Categories, attributes and conditions
+
+There is **no taxonomy or attribute endpoint**. Categories are a public file (github.com/Whatnot-Inc/product-taxonomy, `data/taxonomy.json`); attribute ids are not in the docs. The ids below were learned by reading all 5,000 of Ollie's existing products (live):
+
+| Category (as `category.id`) | id | Count in Ollie's catalog |
+| --- | --- | --- |
+| Women's Contemporary | `146` | 4568 |
+| Women's True Vintage | `659` | 60 |
+| Y2K | `658` | 12 |
+| Other Accessories | `240` | 11 |
+| Women's Shoes | `1842` | 4 |
+| Other Women's Fashion | `147` | 3 |
+| Vintage & Antique Jewelry | `397` | 1 |
+
+Not yet found: **Jewelry › Contemporary Costume**, **Midrange & Fashion Bags**, **Sunglasses & Eyewear**. Get them from the taxonomy file in Phase 3, and confirm each with one test product.
+
+| Attribute | id | Values seen |
+| --- | --- | --- |
+| Condition (women's fashion) | `73` | `Pre-owned - Excellent`, `New With Tags`, `Pre-owned - Good`, `New with Defects`, `Pre-owned - Fair` |
+| Condition (another category family, probably accessories/shoes) | `49268` | `New Without Tags`, `New With Tags` |
+| Size | `74` | free text, e.g. `2X`, `18`, `3XL` |
+| Brand | `80` | free text, e.g. `Torrid` |
+| Type | `75` | `Bottoms`, `Dresses`, `Tops`, `Sweaters`, `Intimates & Shapewear`, `Jumpsuits`, `Outerwear`, `Sets`, `Shoes`, … |
+| Color | `972` | `Black`, `Pink`, … |
+
+Condition is a category attribute, not a product field. Women's Fashion condition values match the CSV template strings in the spec exactly (`Pre-owned - Good` was accepted on create, live).
+
+## Creating a listing (verified sequence)
+
+A listing takes **four calls**. `POST /products` has **no** variant, sku, price, quantity, condition or cost fields.
+
+### 1. `POST /products` (live, 201)
+
+```json
+{
+  "title": "000 | TEST | TORRID | 2 (2X) PTP 24\" | Black Maxi Dress",
+  "description": "TEST LISTING - DO NOT BUY\nCondition: Pre-owned - Good\nSize: 2 (2X)\nMaterial: 95% polyester, 5% spandex\nMeasurements (inches): PTP 24, Waist 20, Hips 26, Length 30\nFlaws: No flaws noted",
+  "external_id": "TEST-0001",
+  "category": {"id": "146"},
+  "attributes": [{"id": "73", "value": "Pre-owned - Good"}, {"id": "80", "value": "Torrid"}, {"id": "74", "value": "2X"}],
+  "media": [{"url": "https://images.whatnot.com/…", "alt": "cover"}],
+  "dimension_profile": {"id": "3726209"}
+}
+```
+
+Response 201, `Location: /seller-api/rest/v2/products/693174749`:
+
+```json
+{"id":"693174749","title":"000 | TEST | …","external_id":"TEST-0001",
+ "url":"https://www.whatnot.com/dashboard/inventory/…",
+ "category":{"id":"146","name":"Women's Contemporary"},
+ "attributes":[{"id":"73","name":"Condition","value":"Pre-owned - Good"},{"id":"74","name":"Size","value":"2X"},{"id":"80","name":"Brand","value":"Torrid"}],
+ "options":[],"media":[],
+ "dimension_profile":{"id":"3726209","name":"Reduced","weight":{"value":15,"unit":"ounce"},"dimensions":null,"ownership":"seller","active":true},
+ "hazardous_material":null,"created_at":"2026-12-01T21:45:15.032Z","updated_at":"2026-12-01T21:45:15.032Z"}
+```
+
+- The **REDUCED profile attaches by id**: `{"dimension_profile": {"id": "3726209"}}`.
+- `external_id` max 150 chars on the product. None of Ollie's 5,000 existing products has one, so no collisions.
+- **Media is a list of URLs**, and ingest is **asynchronous**. `media` is `[]` in the 201 response. A GET a few seconds later shows `[{"id":"2248207771","url":"https://images.whatnot.com/…","alt":"cover"}]`.
+- **Whatnot keeps its own copy**: the media gets a new id and an `images.whatnot.com` URL. Phase 6 must still confirm the copy survives deleting the source before any B2 original is deleted.
+- Not yet tested: a URL from a **B2** object (public or presigned).
+
+### 2. Variant: `PATCH /products/{id}/variants` (live, 207)
+
+Whatnot auto-creates one variant with `sku`, `external_id` and `price` set to null and `available_quantity` 0. Read its id with `GET /products/{id}/variants`, then:
+
+```json
+{"variants":[{"id":"d559940a-b0be-4bcd-9a22-997c319887e7","sku":"TEST-0001","external_id":"TEST-0001","price":{"amount":"12.00","currency":"USD"}}]}
+```
+
+Response 207:
+
+```json
+{"variants":[{"id":"d559940a-…","product_id":"693174749","sku":"TEST-0001","external_id":"TEST-0001",
+  "price":{"amount":"12","currency":"USD"},
+  "pricing":{"buy_it_now":{"price":{"amount":"12","currency":"USD"}},"auction":{"start_price":{"amount":"12","currency":"USD"}}},
+  "inventory":{"available_quantity":0}, "...": "…"}]}
+```
+
+- **Start price:** the variant `price` field is the only writable price. Set before any sale format, it fills **both** `pricing.buy_it_now.price` and `pricing.auction.start_price`. `pricing` is read-only.
+- Prices are whole currency units sent as strings (`"12.00"` → stored `"12"`).
+- Up to 10 variants per call. Without `allow_partial_updates`, one bad variant rejects the batch.
+
+### 3. Quantity: `POST /inventory/set` (live, 207)
+
+```json
+{"items":[{"variant_id":"d559940a-…","quantity":1,"idempotency_key":"phase0-test-0001-set-1"}]}
+```
+→ `{"results":[{"variant_id":"d559940a-…","idempotency_key":"phase0-test-0001-set-1","status":"applied","previous_quantity":0,"new_quantity":1,"warnings":[]}]}`
+
+The same call resets 000A to 1000 in Phase 3. A retried key reports `already_applied`.
+
+### 4. Sale format: `POST /merchandising/products/{id}` (live, 200)
+
+`{"transaction_type":"auction"}` → `{"product_id":"693174749","transaction_type":"auction","reserved_for_live":true,"sudden_death":false}`
+
+- The first merchandising call that sets a format **publishes the draft**. Per the docs, publishing needs: every variant priced, inventory, a description, an image, each required category attribute, and dimensions where the market requires them. All missing items come back together in `errors`. Our product passed.
+- Auctions are always `reserved_for_live: true`. An auction with no show is "not purchasable anywhere". Phase 0 published the test product this way, deliberately without a show.
+- `sudden_death` is an undocumented response field (false by default).
+- There is no "offers" setting in the API.
+- `GET /merchandising/products/{id}` → `{"transaction_type":"auction","reserved_for_live":true,"sudden_death":false,"active_in_shows":false}`. `GET /merchandising/products/{id}/shows` lists only upcoming or live shows (not ended or cancelled), from the 250 most recent show assignments.
+- Show membership: `{"shows":{"strategy":"ADD|REMOVE|REPLACE","show_ids":[…up to 25 UUIDs]}}` (docs; live test pending). Adding to a show that is not among the seller's next upcoming shows "is applied in the background".
+
+## Editing
+
+`PATCH /products/{id}` (live, product published as an auction, not in any show):
+
+- Title and description changes return 200 and are applied immediately.
+- **No title length limit in the API**: a 339-character title was stored and returned in full, and 500 characters were accepted. Ollie's longest existing title is 134 characters. The limit that matters is how titles display to buyers, so the app enforces its own limit as a setting (see DECISIONS.md).
+- An empty title → 422 `invalid-parameter`, `param: "title"`.
+- **`hazardous_material` is writable** although missing from the documented `UpdateProductRequest`: `{"hazardous_material":"not_hazardous"}` → 200, and a GET returns `not_hazardous`. A bad value → 422 `"Input should be 'not_hazardous', 'standard' or 'lithium_battery'"`. Not yet tried on `POST /products`; if it is refused there, push sends it in a follow-up PATCH.
+- Fields that can't be edited in the product's current state fail with 422 `field-not-editable` (variants: `variant_not_editable`) (docs). Edits while the product is in a **live** show are still to be tested in step 5.
+
+## No cost field
+
+There is no cost or cost-of-goods field on products, variants or merchandising (docs, full schema search). Cost per item stays in the app only, as the spec allows.
+
+## Products list has no external_id filter
+
+`GET /products` supports only `limit`, `cursor` and `reverse`. Phase 3 push idempotency therefore relies on the app storing the Whatnot product id. Before any create, a missing id is double-checked by scanning products for the `external_id`. Phase 3 design is in DECISIONS.md.
+
+## Orders (docs, for Phase 5)
+
+An order item carries `product_external_id`, `variant_external_id`, `product_id`, `variant_id`, `unit_price`, `quantity`, and `purchased_item` (`title`, `description`, `sku` as they were at purchase).
+
+## Still to verify (waits on Ollie's test shows)
+
+- [ ] Step 4: ADD to a scheduled test show; read back `active_in_shows` and the product's shows.
+- [ ] Step 5: whether a product inside a **live** show refuses edits (only testable during a rehearsal or live show).
+- [ ] Step 6: REMOVE from show 1, ADD to show 2; what "inactive" means for an unsold product, and whether adding reactivates it.
+- [ ] Step 7: `DELETE /products/{id}` (409 `product-not-deletable` is possible in some states).
+- [ ] Image ingest from a B2 URL (public or presigned).
