@@ -10,7 +10,8 @@
     "postinstall": "prisma generate",
     "typecheck": "next typegen && tsc --noEmit",
     "test": "vitest run",
-    "whatnot:probe": "NODE_USE_ENV_PROXY=1 tsx scripts/whatnot-probe.mts"
+    "whatnot:probe": "NODE_USE_ENV_PROXY=1 tsx scripts/whatnot-probe.mts",
+    "test:db": "vitest run src/lib/listing/db.integration.test.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.16.0",

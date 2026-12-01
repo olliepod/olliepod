@@ -38,7 +38,17 @@ export default async function BatchPage({ params }: { params: Promise<{ id: stri
           ← All batches
         </Link>
         <h1 className="page-title text-xl mt-1">{data.batch.name ?? `Batch ${data.batch.createdAt.toLocaleDateString()}`}</h1>
-        <p className="text-sm text-neutral-500 mt-1">Status: {data.batch.status.toLowerCase()}</p>
+        <p className="text-sm text-neutral-500 mt-1">
+          Status: {data.batch.status.toLowerCase()}
+          {data.batch.status !== "OPEN" && (
+            <>
+              {" · "}
+              <Link href={`/listing/batches/${id}/finalize`} className="text-[#a83c8f] underline">
+                Numbers list
+              </Link>
+            </>
+          )}
+        </p>
       </div>
       <BatchWorkspace batchId={id} locked={data.batch.status !== "OPEN"} unassigned={unassigned} items={items} />
     </div>

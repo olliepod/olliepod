@@ -9,6 +9,9 @@ import { ITEM_TYPES, SERIES } from "./catalog";
 
 let seeded = false;
 
+/** Interactive transactions here loop over up to a few hundred photos; Prisma's 5 s default is too short over a remote connection. */
+const TX = { maxWait: 15_000, timeout: 60_000 };
+
 /** Self-healing seed, same pattern as ensureStandingBucketsSeeded: safe to call on every request. */
 export async function ensureListingSeeded() {
   if (seeded) return;
@@ -158,7 +161,7 @@ export async function registerPhoto(input: RegisterPhotoInput) {
     };
     if (existing) return tx.wnPhoto.update({ where: { id: existing.id }, data });
     return tx.wnPhoto.create({ data: { batchId: input.batchId, clientKey: input.clientKey, ...data } });
-  });
+  }, TX);
 }
 
 /** Drag-to-reorder of the ungrouped photo strip: rewrites positions in the given order. */
@@ -169,7 +172,7 @@ export async function reorderUnassignedPhotos(batchId: string, orderedIds: strin
     const slots = rows.map((r) => r.position).sort((a, b) => a - b);
     const ids = orderedIds.filter((id) => rows.some((r) => r.id === id));
     for (const [i, id] of ids.entries()) await tx.wnPhoto.update({ where: { id }, data: { position: slots[i] } });
-  });
+  }, TX);
 }
 
 // ---------------------------------------------------------------------------
@@ -206,7 +209,7 @@ export async function groupNewPhotos(batchId: string): Promise<number> {
         await tx.wnPhoto.update({ where: { id: p.id }, data: { itemId: item.id, position: i, kind: i === 0 ? "COVER" : "DETAIL" } });
       }
     }
-  });
+  }, TX);
   return groups.length;
 }
 
@@ -221,7 +224,7 @@ export async function regroupAll(batchId: string): Promise<number> {
     // Re-number photo positions in capture order, preserving any manual order already set.
     const photos = await tx.wnPhoto.findMany({ where: { batchId, deletedAt: null }, orderBy: { position: "asc" } });
     for (const [i, p] of photos.entries()) await tx.wnPhoto.update({ where: { id: p.id }, data: { position: i } });
-  });
+  }, TX);
   return groupNewPhotos(batchId);
 }
 
@@ -245,7 +248,7 @@ export async function movePhoto(photoId: string, toItemId: string, toIndex?: num
       const left = await tx.wnPhoto.findMany({ where: { itemId: photo.itemId, deletedAt: null }, orderBy: { position: "asc" } });
       for (const [i, p] of left.entries()) await tx.wnPhoto.update({ where: { id: p.id }, data: { position: i } });
     }
-  });
+  }, TX);
 }
 
 export async function reorderItemPhotos(itemId: string, orderedIds: string[]) {
@@ -253,7 +256,7 @@ export async function reorderItemPhotos(itemId: string, orderedIds: string[]) {
   await assertEditable(item.batchId);
   await prisma.$transaction(async (tx) => {
     for (const [i, id] of orderedIds.entries()) await tx.wnPhoto.updateMany({ where: { id, itemId }, data: { position: i } });
-  });
+  }, TX);
 }
 
 /** Deletes a photo (soft delete). An item left with no photos is deleted too. */
@@ -283,7 +286,7 @@ export async function splitItem(itemId: string, atPhotoId: string) {
     const all = await tx.wnItem.findMany({ where: { batchId: item.batchId, status: { not: "DELETED" }, id: { not: created.id } }, orderBy: { stackPosition: "asc" } });
     const order = all.flatMap((i) => (i.id === itemId ? [i.id, created.id] : [i.id]));
     await renumberStack(tx, item.batchId, order);
-  });
+  }, TX);
 }
 
 /** Merges `fromId` into `intoId`: its photos are appended and the item disappears. */
@@ -299,7 +302,7 @@ export async function mergeItems(fromId: string, intoId: string) {
     await tx.wnItem.update({ where: { id: fromId }, data: { status: "DELETED", stackPosition: 0 } });
     const rest = await tx.wnItem.findMany({ where: { batchId: from.batchId, status: { not: "DELETED" } }, orderBy: { stackPosition: "asc" } });
     await renumberStack(tx, from.batchId, rest.map((i) => i.id));
-  });
+  }, TX);
 }
 
 export async function deleteItem(itemId: string) {
@@ -309,7 +312,7 @@ export async function deleteItem(itemId: string) {
     await tx.wnItem.update({ where: { id: itemId }, data: { status: "DELETED", stackPosition: 0, numberValue: null, numberSuffix: "", displayNumber: null } });
     const rest = await tx.wnItem.findMany({ where: { batchId: item.batchId, status: { not: "DELETED" } }, orderBy: { stackPosition: "asc" } });
     await renumberStack(tx, item.batchId, rest.map((i) => i.id));
-  });
+  }, TX);
 }
 
 export async function reorderItems(batchId: string, orderedIds: string[]) {
@@ -317,5 +320,5 @@ export async function reorderItems(batchId: string, orderedIds: string[]) {
   const live = await prisma.wnItem.findMany({ where: { batchId, status: { not: "DELETED" } }, select: { id: true } });
   const known = new Set(live.map((i) => i.id));
   const order = [...orderedIds.filter((id) => known.has(id)), ...live.map((i) => i.id).filter((id) => !orderedIds.includes(id))];
-  await prisma.$transaction(async (tx) => renumberStack(tx, batchId, order));
+  await prisma.$transaction(async (tx) => renumberStack(tx, batchId, order), TX);
 }
