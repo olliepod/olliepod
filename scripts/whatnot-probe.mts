@@ -1,7 +1,7 @@
 // Phase 0 probe: send one Whatnot Seller API request and log it.
 //
-//   npx tsx scripts/whatnot-probe.ts GET /users/me
-//   npx tsx scripts/whatnot-probe.ts POST /products path/to/body.json
+//   npx tsx scripts/whatnot-probe.mts GET /users/me
+//   npx tsx scripts/whatnot-probe.mts POST /products path/to/body.json
 //
 // Token: WHATNOT_API_TOKEN if set. In the "OlliePod" cloud environment the
 // network proxy injects the real token for api.whatnot.com, so a placeholder
