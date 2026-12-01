@@ -580,3 +580,213 @@ model DeathPileEntry {
 
   @@index([deathPileId])
 }
+
+// ===========================================================================
+// Whatnot listing system (docs/SPEC.md). All tables are prefixed Wn so they
+// never collide with the older bucket/COGS models above, which stay as they
+// are until Ollie reviews those screens.
+// ===========================================================================
+
+enum WnBatchStatus {
+  OPEN
+  FINALIZED
+  PUSHED
+}
+
+// DRAFT -> APPROVED -> FINALIZED -> PUSHED -> LISTED -> SOLD (spec "Status flow").
+// UNSOLD and RETURNED are the side paths; DELETED is a soft delete.
+enum WnItemStatus {
+  DRAFT
+  APPROVED
+  FINALIZED
+  PUSHED
+  LISTED
+  UNSOLD
+  SOLD
+  RETURNED
+  DELETED
+}
+
+enum WnPhotoKind {
+  COVER
+  SIZE_TAG
+  MATERIAL_TAG
+  DETAIL
+  SEPARATOR
+}
+
+enum WnAiStatus {
+  PENDING
+  RUNNING
+  DONE
+  FAILED
+}
+
+// One row, id "singleton". costPerItem is copied onto each item at creation.
+model WnSetting {
+  id              String   @id @default("singleton")
+  costPerItem     Decimal  @default(4.50) @db.Decimal(10, 2)
+  // Next barcode sequence number to hand out. Only ever increases, so a
+  // barcode ID is never reused even after an un-finalize.
+  nextBarcodeSeq  Int      @default(1)
+  // Cached id of the "Reduced" shipping profile (Phase 3).
+  reducedProfileId String?
+  titleMaxLength  Int      @default(140)
+  aiModel         String   @default("claude-haiku-5-5")
+  // Provisional (spec "Assumptions"): brand is uppercased in titles.
+  brandUppercase  Boolean  @default(true)
+  updatedAt       DateTime @updatedAt
+}
+
+model WnSeries {
+  code       Int     @id // 0, 100, 200 ... 900
+  name       String
+  rangeStart Int     // first usable number
+  rangeEnd   Int     // last usable number
+  // Provisional: the NWT toggle defaults on for series 100.
+  defaultNwt Boolean @default(false)
+
+  items WnItem[]
+}
+
+model WnItemType {
+  key        String  @id // "tops", "dresses", ...
+  label      String
+  // Suggested starting bid in whole dollars; null = no suggestion.
+  suggestedPrice Int?
+  // Measurement fields asked for: subset of ptp, waist, hips, length, ring.
+  measurementFields String[]
+  // Bras, swim and accessories: fields exist but are optional.
+  measurementsOptional Boolean @default(false)
+  // Jeans never get an X code on the size (spec "Jeans exception").
+  noXCode    Boolean @default(false)
+  sortOrder  Int     @default(0)
+
+  items WnItem[]
+}
+
+model WnBatch {
+  id        String        @id @default(cuid())
+  name      String?
+  status    WnBatchStatus @default(OPEN)
+  createdAt DateTime      @default(now())
+  finalizedAt DateTime?
+
+  items  WnItem[]
+  photos WnPhoto[]
+}
+
+model WnItem {
+  id String @id @default(cuid())
+
+  batch         WnBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  batchId       String
+  // 1-based position in the stack (the order of the physical items).
+  stackPosition Int
+
+  // Assigned at finalize, never before.
+  barcodeId String? @unique
+
+  series     WnSeries?   @relation(fields: [seriesCode], references: [code])
+  seriesCode Int?
+  type       WnItemType? @relation(fields: [typeKey], references: [key])
+  typeKey    String?
+
+  // Buyer-facing number. numberSuffix is "" for plain numbers, "A", "B"...
+  // (never null so the partial unique index below works). See
+  // prisma/migrations/*_wn_listing_system for the index.
+  numberValue  Int?
+  numberSuffix String  @default("")
+  displayNumber String?
+
+  status WnItemStatus @default(DRAFT)
+
+  brand        String?
+  sizeRaw      String? // exactly as on the tag, or typed by hand
+  sizeDisplay  String? // after the size mapper
+  material     String?
+  color        String?
+  descPhrase   String? // short phrase, e.g. "Maxi Dress"
+  flaws        String?
+  noFlaws      Boolean @default(false)
+  condition    String?
+  subCategory  String?
+  isNwt        Boolean @default(false)
+  // "jewelry" or "accessory" for series 900.
+  accessoryKind String?
+  // Series 200 only: "true_vintage" or "y2k".
+  vintageKind  String?
+  price        Int?
+  cost         Decimal @default(4.50) @db.Decimal(10, 2)
+
+  ptp        Decimal? @db.Decimal(5, 1)
+  waist      Decimal? @db.Decimal(5, 1)
+  hips       Decimal? @db.Decimal(5, 1)
+  length     Decimal? @db.Decimal(5, 1)
+  ringSize   String?
+
+  title       String?
+  description String?
+
+  whatnotProductId String?
+  whatnotVariantId String?
+  runCount         Int       @default(0)
+  soldAt           DateTime?
+  soldPrice        Decimal?  @db.Decimal(10, 2)
+
+  // AI reading: raw JSON from the vision call, kept for debugging.
+  aiStatus WnAiStatus @default(PENDING)
+  aiJson   Json?
+  aiError  String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  photos WnPhoto[]
+
+  @@unique([batchId, stackPosition])
+  @@index([batchId])
+  @@index([status])
+  @@index([seriesCode, numberValue, numberSuffix])
+}
+
+// A barcode ID that was voided by an un-finalize. Kept so the ID can never
+// be handed out again and an old label can be recognised as void.
+model WnVoidedBarcode {
+  barcodeId String   @id
+  itemId    String
+  voidedAt  DateTime @default(now())
+}
+
+model WnPhoto {
+  id String @id @default(cuid())
+
+  batch   WnBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  batchId String
+  // Null until grouped into an item.
+  item    WnItem? @relation(fields: [itemId], references: [id], onDelete: SetNull)
+  itemId  String?
+
+  // Stable id from the browser (name + size + modified time), so a retried
+  // or re-selected file is recognised and skipped. Resume relies on this.
+  clientKey String
+  fileName  String?
+  b2Key     String
+  kind      WnPhotoKind @default(DETAIL)
+
+  capturedAt     DateTime?
+  fileModifiedAt DateTime?
+  // Position in the batch's overall photo order (0-based), then within the
+  // item once grouped.
+  position Int
+  hidden   Boolean   @default(false)
+  deletedAt DateTime?
+  width    Int?
+  height   Int?
+
+  createdAt DateTime @default(now())
+
+  @@unique([batchId, clientKey])
+  @@index([batchId, position])
+  @@index([itemId])
+}
