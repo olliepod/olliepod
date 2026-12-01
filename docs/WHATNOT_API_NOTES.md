@@ -5,7 +5,7 @@ Trust this file over the public docs. Each fact says how it was verified: **live
 shown) or **docs** (OpenAPI `2.0.0` at `https://developers.whatnot.com/api-reference/openapi.json`, not
 yet exercised). Seller-identifying values (user id, username) are left out on purpose.
 
-Status: steps 1–3 and 5 (draft edits) done. Steps 4, 5 (in-show edits), 6 and 7 wait on Ollie's two test shows.
+Status: steps 1–7 done (2026-12-01). Still open: edits during a **live** show, the post-show state of unsold items, and B2 image ingest (see the end).
 
 ## Basics
 
@@ -149,7 +149,7 @@ The same call resets 000A to 1000 in Phase 3. A retried key reports `already_app
 - `sudden_death` is an undocumented response field (false by default).
 - There is no "offers" setting in the API.
 - `GET /merchandising/products/{id}` → `{"transaction_type":"auction","reserved_for_live":true,"sudden_death":false,"active_in_shows":false}`. `GET /merchandising/products/{id}/shows` lists only upcoming or live shows (not ended or cancelled), from the 250 most recent show assignments.
-- Show membership: `{"shows":{"strategy":"ADD|REMOVE|REPLACE","show_ids":[…up to 25 UUIDs]}}` (docs; live test pending). Adding to a show that is not among the seller's next upcoming shows "is applied in the background".
+- Show membership: `{"shows":{"strategy":"ADD|REMOVE|REPLACE","show_ids":[…up to 25 UUIDs]}}`. ADD and REMOVE verified live (see Shows below); REPLACE is docs only. Adding to a show that is not among the seller's next upcoming shows "is applied in the background".
 
 ## Editing
 
@@ -173,10 +173,25 @@ There is no cost or cost-of-goods field on products, variants or merchandising (
 
 An order item carries `product_external_id`, `variant_external_id`, `product_id`, `variant_id`, `unit_price`, `quantity`, and `purchased_item` (`title`, `description`, `sku` as they were at purchase).
 
-## Still to verify (waits on Ollie's test shows)
+## Shows: add, edit, move, delete (live, two private scheduled test shows)
 
-- [ ] Step 4: ADD to a scheduled test show; read back `active_in_shows` and the product's shows.
-- [ ] Step 5: whether a product inside a **live** show refuses edits (only testable during a rehearsal or live show).
-- [ ] Step 6: REMOVE from show 1, ADD to show 2; what "inactive" means for an unsold product, and whether adding reactivates it.
-- [ ] Step 7: `DELETE /products/{id}` (409 `product-not-deletable` is possible in some states).
-- [ ] Image ingest from a B2 URL (public or presigned).
+All calls below returned 200 unless noted. Request bodies go to `POST /merchandising/products/{id}`.
+
+| Step | Request | Result |
+| --- | --- | --- |
+| Add to show 1 | `{"shows":{"strategy":"ADD","show_ids":["<TEST 1>"]}}` | `active_in_shows: true`, product's shows = [TEST 1]. Immediate for a show among the next upcoming ones. |
+| Add again | same | 200, no change: **duplicate ADD is a no-op** (still one show). The show builder still warns, but a double add is harmless. |
+| Edit in scheduled show | `PATCH /products/{id}` title + description; `PATCH /products/{id}/variants` price 12 → 13 | Both applied (200 / 207). `pricing.auction.start_price` became 13. |
+| Remove | `{"shows":{"strategy":"REMOVE","show_ids":["<TEST 1>"]}}` | `active_in_shows: false`, shows = []. Product stays `auction`, `reserved_for_live: true`, quantity 1, all fields intact. |
+| Re-list | `{"shows":{"strategy":"ADD","show_ids":["<TEST 2>"]}}` | `active_in_shows: true`, shows = [TEST 2]. |
+| Delete | `DELETE /products/{id}` while still in TEST 2 | **204**, allowed even while in a scheduled show. Then GET → 404 `product-not-found`; a second DELETE → 404. |
+
+**What "inactive" means.** The API has no inactive flag or status. An auction that is in no upcoming or live show reads as `active_in_shows: false` and is "not purchasable anywhere". An ADD brings it straight back into a lineup; there is no separate reactivate call. So the Phase 3 end-of-show re-add is a plain ADD per product (one call each, about 13 s for 125 items at 10/s).
+
+## Still to verify
+
+- [ ] **Unsold items after a show really ends.** Not testable without ending a show. Expected (to confirm at the first real or rehearsal show in Phase 3): the product keeps its listing and quantity 1, `active_in_shows` turns false once the show is `ended` (ended shows are not listed under the product's shows), and ADD to the next show re-lists it. If Whatnot instead zeroes the quantity, re-add must also `POST /inventory/set` quantity 1.
+- [ ] **Edits while the product is in a live show** (step 5). Possible results per the docs: 422 `field-not-editable` / `variant_not_editable`. The measurements screen queues and retries on those, as the spec says. Confirm during the Phase 4 rehearsal.
+- [ ] **Image ingest from a B2 URL** (public or presigned). Ingest from a Whatnot CDN URL works; B2 is tested in Phase 1, when the app gains B2 photo upload.
+- [ ] `hazardous_material` on `POST /products` (works on PATCH).
+- [ ] Category ids for Jewelry › Contemporary Costume, Midrange & Fashion Bags, Sunglasses & Eyewear, and the condition attribute for those categories (Phase 3).
