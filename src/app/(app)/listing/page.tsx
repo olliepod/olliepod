@@ -33,6 +33,9 @@ export default async function ListingHome() {
         <Link href="/listing/measurements" className="text-[#a83c8f] underline">
           Add measurements
         </Link>
+        <Link href="/listing/wipe" className="text-neutral-500 underline">
+          Clean slate (one-time)
+        </Link>
       </div>
 
       <div>
