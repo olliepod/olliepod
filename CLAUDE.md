@@ -4,7 +4,7 @@
 
 We are adding a Whatnot listing system to OlliePod, phase by phase.
 
-**Current phase: Phase 0 (connection test) — not started.**
+**Current phase: Phase 0 (connection test) — in progress.**
 Update this line at the start and end of every phase.
 
 Read these before writing code, at the start of every phase, and after any context compaction:

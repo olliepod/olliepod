@@ -52,3 +52,6 @@ next-env.d.ts
 /.claude/skills
 /.windsurf/skills
 /skills-lock.json
+
+# Phase 0 Whatnot probe logs (may contain account data)
+/.probe-logs
