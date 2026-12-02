@@ -4,6 +4,19 @@ Dec 1, 2026 · @ollie
 
 This is the single source of truth for adding a Whatnot listing system to OlliePod: batch photo intake, AI listing text, item numbering, barcode labels, push to Whatnot through its Seller API, and scan-to-pin during live shows. Read all of it before writing code, build phase by phase, and treat anything written here as already decided.
 
+## Revised build order (changed 2026-12-02)
+
+Phase 0 and Phase 1 are done, and Ollie's 10-item test passed. The order below replaces the order of the phase headings. Phase numbers stay the same so existing references still work.
+
+1. **Phase 2, labels.** Build everything now: layout, PDF, HOLD pages, reprints, calibration page, separator card, scan test box. Test what can be tested without hardware (decoder round trip from generated images, page size and page count in the PDF).
+2. **Phase 6, AI catalog cover images.** Moved up because Ollie needs the covers to list items. Start the bake-off as soon as she supplies her inputs (speed target, five sample items, two or three example catalog photos). Items can be pushed in Phase 3 only after their cover is approved.
+3. **Phase 3, push to Whatnot, shows, evergreen items.** Uses the approved AI cover as the listing image.
+4. **Phase 4, live mode and the pin extension.** Build everything. Typing fallback and simulated scans can be tested without the scanner.
+5. **Phase 5, sales sync.**
+6. **Hardware and live test pass.** When Ollie has the printer and scanner, run every deferred "Ollie's turn" checklist from Phases 2 and 4, then fix what turns up.
+
+**Rule change.** Waiting on Ollie's hardware tests no longer blocks the next phase. When a phase is finished except for tests that need her printer, scanner or Whatnot screen, Claude Code marks it "built, hardware test pending" in `CLAUDE.md`, lists each pending test with exact clicks in `docs/PENDING_TESTS.md`, and moves on. Steps that need an action in her Whatnot account (dividers, test shows, rehearsal) still block only the steps that depend on them.
+
 ## How to use this spec
 
 **Files to keep in the repo**
@@ -419,7 +432,7 @@ Goal: when an item sells on Whatnot, the app knows, frees the number and records
 
 ## Phase 6: AI catalog cover images
 
-Goal: each listing's cover is a clean, catalog-style image generated from the item photos. Only this image is buyer-visible, and only as the cover. This phase comes last on purpose.
+Goal: each listing's cover is a clean, catalog-style image generated from the item photos. Only this image is buyer-visible, and only as the cover. This phase was moved up on 2026-12-02 and now comes right after Phase 2, before pushing to Whatnot, because Ollie needs the covers to list.
 
 **1. Bake-off first.** Test at least three image tools on the same five sample items. Score each on color accuracy, fidelity of detail (prints, hardware, stitching, logos must not be invented or changed), cost per image, and speed. Show results side by side for Ollie to choose. She provides a speed target, five sample items and two or three example catalog photos she likes. Record the choice and why in `docs/DECISIONS.md`.
 
