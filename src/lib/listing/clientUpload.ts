@@ -1,6 +1,6 @@
-// Browser-only upload manager: processes each photo, uploads it straight to B2 with a progress
-// bar, retries on failure, and skips anything the server already has (resume). Every chunk the
-// user selects joins the same batch. Never import this from server code.
+// Browser-only upload manager: processes each photo, sends it to the app (which saves it to B2)
+// with a progress bar, retries on failure, and skips anything the server already has (resume).
+// Every chunk the user selects joins the same batch. Never import this from server code.
 //
 // Errors that retrying cannot fix (photo storage not set up, a bad request) are not retried, and
 // "storage not set up" stops the whole upload at once with one message.
@@ -61,15 +61,24 @@ async function postJson<T>(url: string, body: unknown): Promise<T> {
   return json as T;
 }
 
-function putWithProgress(url: string, blob: Blob, onProgress: (pct: number) => void): Promise<void> {
+/** Sends one photo to the app, which saves it to photo storage. */
+function sendPhoto(batchId: string, clientKey: string, blob: Blob, onProgress: (pct: number) => void): Promise<void> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.open("PUT", url);
+    xhr.open("POST", `/api/listing/photos/upload?${new URLSearchParams({ batchId, clientKey })}`);
     xhr.setRequestHeader("Content-Type", "image/jpeg");
     xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(Math.round((e.loaded / e.total) * 100));
-    xhr.onload = () => (xhr.status >= 200 && xhr.status < 300 ? resolve() : reject(new RequestError(`Photo storage said ${xhr.status}.`, xhr.status, null)));
-    // A browser blocked by the bucket's CORS rule also lands here: it looks like a network error.
-    xhr.onerror = () => reject(new RequestError("Could not reach photo storage.", 0, "storage_unreachable"));
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) return resolve();
+      let body: { error?: string; code?: string } = {};
+      try {
+        body = JSON.parse(xhr.responseText);
+      } catch {
+        // not JSON
+      }
+      reject(new RequestError(body.error ?? `Upload failed (${xhr.status}).`, xhr.status, body.code ?? null));
+    };
+    xhr.onerror = () => reject(new RequestError("No connection to OlliePod.", 0, null));
     xhr.ontimeout = () => reject(new RequestError("Upload timed out.", 0, null));
     xhr.timeout = 120_000;
     xhr.send(blob);
@@ -155,13 +164,12 @@ export async function uploadFiles(
         st.status = "uploading";
         st.progress = 0;
         emit();
-        await retry(async () => {
-          const { uploadUrl } = await postJson<{ uploadUrl: string }>("/api/listing/photos/presign", { batchId, clientKey: st.key });
-          await putWithProgress(uploadUrl, photo.blob, (pct) => {
+        await retry(() =>
+          sendPhoto(batchId, st.key, photo.blob, (pct) => {
             st.progress = pct;
             emit();
-          });
-        });
+          }),
+        );
 
         st.status = "saving";
         emit();
@@ -190,11 +198,6 @@ export async function uploadFiles(
   }
   await Promise.all(Array.from({ length: Math.min(CONCURRENCY, files.length) }, worker));
 
-  // Every attempted photo failed to reach storage: almost always the bucket's CORS rule.
-  const attempted = states.filter((s) => s.status === "done" || s.status === "failed");
-  if (!fatal && attempted.length >= 2 && attempted.every((s) => s.status === "failed" && s.error === "Could not reach photo storage.")) {
-    fatal = "Your browser could not upload to photo storage. If your connection is fine, the bucket's CORS rule is probably missing. Open Whatnot Listings → Setup check to test it.";
-  }
   emit();
   return { states, fatal };
 }

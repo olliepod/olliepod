@@ -10,26 +10,32 @@ import { STORAGE_NOT_SET_UP, uploadFiles } from "./clientUpload";
 
 type Reply = { status: number; body: unknown };
 let routes: Record<string, (body: unknown) => Reply>;
+let upload: () => Reply | "network-error";
 let calls: string[];
-let putBehaviour: "ok" | "network-error";
-let puts: number;
+let uploads: string[];
 
+/** Stands in for the browser's XMLHttpRequest, which sends the photo to /api/listing/photos/upload. */
 class FakeXhr {
   status = 0;
   timeout = 0;
+  responseText = "";
+  url = "";
   upload = { onprogress: null as unknown };
   onload: (() => void) | null = null;
   onerror: (() => void) | null = null;
   ontimeout: (() => void) | null = null;
-  open() {}
+  open(_method: string, url: string) {
+    this.url = url;
+  }
   setRequestHeader() {}
   send() {
-    puts++;
+    uploads.push(this.url);
     queueMicrotask(() => {
-      if (putBehaviour === "ok") {
-        this.status = 200;
-        this.onload?.();
-      } else this.onerror?.();
+      const r = upload();
+      if (r === "network-error") return this.onerror?.();
+      this.status = r.status;
+      this.responseText = JSON.stringify(r.body);
+      this.onload?.();
     });
   }
 }
@@ -38,12 +44,11 @@ const files = (n: number) => Array.from({ length: n }, (_, i) => new File(["data
 
 beforeEach(() => {
   calls = [];
-  puts = 0;
-  putBehaviour = "ok";
+  uploads = [];
   vi.mocked(processPhoto).mockClear();
+  upload = () => ({ status: 200, body: { key: "k" } });
   routes = {
     "/api/listing/photos/check": () => ({ status: 200, body: { done: [], storage: { ready: true, problems: [] } } }),
-    "/api/listing/photos/presign": () => ({ status: 200, body: { uploadUrl: "https://b2.example/put", key: "k" } }),
     "/api/listing/photos": () => ({ status: 200, body: { id: "p" } }),
   };
   vi.stubGlobal("XMLHttpRequest", FakeXhr);
@@ -60,11 +65,13 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("uploadFiles", () => {
-  it("uploads every photo when storage is set up", async () => {
+  it("sends every photo to the app, then registers it", async () => {
     const r = await uploadFiles("b1", files(4), () => {}, { retryBaseMs: 1 });
     expect(r.fatal).toBeNull();
     expect(r.states.map((s) => s.status)).toEqual(["done", "done", "done", "done"]);
-    expect(puts).toBe(4);
+    expect(uploads).toHaveLength(4);
+    expect(uploads[0]).toBe("/api/listing/photos/upload?batchId=b1&clientKey=IMG_0.jpeg%7C4%7C1000");
+    expect(calls.filter((c) => c === "/api/listing/photos")).toHaveLength(4);
   });
 
   it("stops before processing anything when the server says storage is not set up", async () => {
@@ -72,46 +79,45 @@ describe("uploadFiles", () => {
     const r = await uploadFiles("b1", files(39), () => {}, { retryBaseMs: 1 });
     expect(r.fatal).toBe(STORAGE_NOT_SET_UP);
     expect(processPhoto).not.toHaveBeenCalled();
-    expect(calls.filter((c) => c.endsWith("/presign"))).toHaveLength(0);
+    expect(uploads).toHaveLength(0);
     expect(r.states.every((s) => s.status === "failed" && s.error === "Not started.")).toBe(true);
   });
 
   it("stops the whole upload on the first 'storage not configured' answer, without retrying it", async () => {
     routes["/api/listing/photos/check"] = () => ({ status: 200, body: { done: [] } }); // an older server without the flag
-    routes["/api/listing/photos/presign"] = () => ({ status: 503, body: { error: "Photo storage is not set up: B2_BUCKET_NAME is missing.", code: "storage_not_configured" } });
+    upload = () => ({ status: 503, body: { error: "Photo storage is not set up.", code: "storage_not_configured" } });
     const r = await uploadFiles("b1", files(39), () => {}, { retryBaseMs: 1 });
     expect(r.fatal).toBe(STORAGE_NOT_SET_UP);
-    // At most one presign per worker that had already started (3), never 39 x 4 retries.
-    expect(calls.filter((c) => c.endsWith("/presign")).length).toBeLessThanOrEqual(3);
+    expect(uploads.length).toBeLessThanOrEqual(3); // at most one per worker already started, never 39 x 4
     expect(r.states.filter((s) => s.error === "Not started.").length).toBeGreaterThanOrEqual(36);
   });
 
-  it("does not retry a request the server rejects as invalid", async () => {
-    routes["/api/listing/photos"] = () => ({ status: 400, body: { error: "Invalid request." } });
+  it("does not retry a photo the app rejects as invalid or too large", async () => {
+    upload = () => ({ status: 413, body: { error: "This photo is too large." } });
     const r = await uploadFiles("b1", files(1), () => {}, { retryBaseMs: 1 });
-    expect(r.states[0]).toMatchObject({ status: "failed", error: "Invalid request." });
-    expect(calls.filter((c) => c === "/api/listing/photos")).toHaveLength(1);
+    expect(r.states[0]).toMatchObject({ status: "failed", error: "This photo is too large." });
+    expect(uploads).toHaveLength(1);
   });
 
-  it("retries server errors and succeeds when the server recovers", async () => {
-    let n = 0;
-    routes["/api/listing/photos"] = () => (++n < 3 ? { status: 500, body: { error: "boom" } } : { status: 200, body: { id: "p" } });
+  it("retries storage hiccups and dropped connections, then succeeds", async () => {
+    const seq: (Reply | "network-error")[] = ["network-error", { status: 502, body: { error: "try again" } }, { status: 200, body: { key: "k" } }];
+    upload = () => seq.shift()!;
     const r = await uploadFiles("b1", files(1), () => {}, { retryBaseMs: 1 });
     expect(r.states[0].status).toBe("done");
-    expect(n).toBe(3);
+    expect(uploads).toHaveLength(3);
   });
 
-  it("explains a likely CORS problem when every upload to storage is blocked", async () => {
-    putBehaviour = "network-error";
-    const r = await uploadFiles("b1", files(3), () => {}, { retryBaseMs: 1 });
-    expect(r.states.every((s) => s.status === "failed" && s.error === "Could not reach photo storage.")).toBe(true);
-    expect(r.fatal).toContain("CORS");
+  it("gives up after four attempts and says why", async () => {
+    upload = () => "network-error";
+    const r = await uploadFiles("b1", files(1), () => {}, { retryBaseMs: 1 });
+    expect(r.states[0]).toMatchObject({ status: "failed", error: "No connection to OlliePod." });
+    expect(uploads).toHaveLength(4);
   });
 
   it("skips photos the server already has (resume)", async () => {
     routes["/api/listing/photos/check"] = () => ({ status: 200, body: { done: ["IMG_0.jpeg|4|1000"], storage: { ready: true, problems: [] } } });
     const r = await uploadFiles("b1", files(2), () => {}, { retryBaseMs: 1 });
     expect(r.states.map((s) => s.status)).toEqual(["skipped", "done"]);
-    expect(puts).toBe(1);
+    expect(uploads).toHaveLength(1);
   });
 });

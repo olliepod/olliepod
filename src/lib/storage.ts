@@ -100,16 +100,22 @@ function requireStorage(): string {
   return process.env.B2_BUCKET_NAME!.trim();
 }
 
-export async function createListingUploadUrl(batchId: string, clientKey: string) {
+/**
+ * Largest photo the app accepts. The phone shrinks photos to about 2048 px (usually well under
+ * 1 MB), and Vercel refuses request bodies over 4.5 MB.
+ */
+export const MAX_PHOTO_BYTES = 4_000_000;
+
+/**
+ * Saves a photo the phone sent to the app. Photos go through the app rather than straight from the
+ * phone to Backblaze, so the bucket needs no CORS rule. The key is derived from the batch and the
+ * browser's file key, so a retry overwrites the same object.
+ */
+export async function putListingPhoto(batchId: string, clientKey: string, body: Uint8Array): Promise<string> {
   const bucket = requireStorage();
   const key = listingPhotoKey(batchId, clientKey);
-  // The browser always sends a JPEG (it converts HEIC and resizes first).
-  const uploadUrl = await getSignedUrl(
-    getClient(),
-    new PutObjectCommand({ Bucket: bucket, Key: key, ContentType: "image/jpeg" }),
-    { expiresIn: 900 }
-  );
-  return { uploadUrl, key };
+  await getClient().send(new PutObjectCommand({ Bucket: bucket, Key: key, Body: body, ContentType: "image/jpeg" }));
+  return key;
 }
 
 /** URL the browser (or Claude) can read a stored photo from: the public URL if set, else a signed one. */
@@ -153,13 +159,29 @@ export async function checkStorageAccess(): Promise<StorageCheck> {
   }
 }
 
-/** A signed upload link and read link for one small, fixed test object (overwritten each time). */
-export async function createSetupCheckUrls() {
-  const bucket = requireStorage();
-  const client = getClient();
-  const [uploadUrl, readUrl] = await Promise.all([
-    getSignedUrl(client, new PutObjectCommand({ Bucket: bucket, Key: SETUP_CHECK_KEY, ContentType: "image/jpeg" }), { expiresIn: 300 }),
-    getSignedUrl(client, new GetObjectCommand({ Bucket: bucket, Key: SETUP_CHECK_KEY }), { expiresIn: 300 }),
-  ]);
-  return { uploadUrl, readUrl };
+// A 16 x 16 pink JPEG, so the browser can also show it back.
+const SETUP_CHECK_IMAGE = Buffer.from(
+  "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAYEBQYFBAYGBQYHBwYIChAKCgkJChQODwwQFxQYGBcUFhYaHSUfGhsjHBYWICwgIyYnKSopGR8tMC0oMCUoKSj/2wBDAQcHBwoIChMKChMoGhYaKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCj/wAARCAAQABADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDnKKKK9o+2P//Z",
+  "base64",
+);
+
+/**
+ * Saves the test image, reads it back, and returns a link the browser can show it from. Proves the
+ * key can write and read, which HeadBucket alone does not.
+ */
+export async function storageRoundTrip(): Promise<{ ok: true; readUrl: string } | { ok: false; problem: string }> {
+  try {
+    const bucket = requireStorage();
+    const client = getClient();
+    await client.send(new PutObjectCommand({ Bucket: bucket, Key: SETUP_CHECK_KEY, Body: SETUP_CHECK_IMAGE, ContentType: "image/jpeg" }));
+    const got = await client.send(new GetObjectCommand({ Bucket: bucket, Key: SETUP_CHECK_KEY }));
+    const bytes = got.Body ? await got.Body.transformToByteArray() : new Uint8Array();
+    if (bytes.length !== SETUP_CHECK_IMAGE.length) return { ok: false, problem: "The test photo was saved but came back different." };
+    const readUrl = await listingPhotoUrl(SETUP_CHECK_KEY);
+    return { ok: true, readUrl };
+  } catch (e) {
+    const status = (e as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode;
+    if (status === 401 || status === 403) return { ok: false, problem: "The key can see the bucket but is not allowed to save or read files. Make the key Read and Write." };
+    return { ok: false, problem: `Saving the test photo failed${status ? ` (${status})` : ""}.` };
+  }
 }

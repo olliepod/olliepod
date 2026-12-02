@@ -5,18 +5,6 @@ import { useState } from "react";
 type Check = { ok: true } | { ok: false; problem: string };
 type Line = { label: string; state: "running" | "ok" | "fail" | "skipped"; detail?: string };
 
-function tinyJpeg(): Promise<Blob> {
-  const canvas = document.createElement("canvas");
-  canvas.width = 8;
-  canvas.height = 8;
-  const ctx = canvas.getContext("2d");
-  if (ctx) {
-    ctx.fillStyle = "#a83c8f";
-    ctx.fillRect(0, 0, 8, 8);
-  }
-  return new Promise((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("Could not make a test image."))), "image/jpeg", 0.8));
-}
-
 function loadImage(url: string): Promise<void> {
   return new Promise((resolve, reject) => {
     const img = new Image();
@@ -33,15 +21,15 @@ export default function SetupChecks() {
   async function run() {
     setRunning(true);
     const out: Line[] = [
-      { label: "Server can reach photo storage", state: "running" },
-      { label: "This browser can upload a photo", state: "running" },
+      { label: "App can reach the photo bucket", state: "running" },
+      { label: "App can save and read a photo", state: "running" },
       { label: "This browser can show a stored photo", state: "running" },
       { label: "AI key works", state: "running" },
     ];
     const show = () => setLines(out.map((l) => ({ ...l })));
     show();
 
-    let data: { storage: Check; ai: Check; aiModel: string; urls: { uploadUrl: string; readUrl: string } | null };
+    let data: { access: Check; roundTrip: ({ ok: true; readUrl: string } | { ok: false; problem: string }) | null; ai: Check; aiModel: string };
     try {
       const res = await fetch("/api/listing/setup-check", { method: "POST" });
       if (!res.ok) throw new Error(`The app answered ${res.status}.`);
@@ -54,38 +42,21 @@ export default function SetupChecks() {
     }
 
     out[3] = data.ai.ok ? { ...out[3], state: "ok", detail: `Model ${data.aiModel}` } : { ...out[3], state: "fail", detail: data.ai.problem };
-    if (!data.storage.ok || !data.urls) {
-      out[0] = { ...out[0], state: "fail", detail: data.storage.ok ? "No test link." : data.storage.problem };
-      out[1] = { ...out[1], state: "skipped", detail: "Fix the server check first." };
-      out[2] = { ...out[2], state: "skipped", detail: "Fix the server check first." };
-      show();
-      setRunning(false);
-      return;
-    }
-    out[0] = { ...out[0], state: "ok" };
+    out[0] = data.access.ok ? { ...out[0], state: "ok" } : { ...out[0], state: "fail", detail: data.access.problem };
+    const rt = data.roundTrip;
+    if (!rt) out[1] = { ...out[1], state: "skipped", detail: "Fix the line above first." };
+    else out[1] = rt.ok ? { ...out[1], state: "ok" } : { ...out[1], state: "fail", detail: rt.problem };
     show();
 
-    try {
-      const put = await fetch(data.urls.uploadUrl, { method: "PUT", headers: { "Content-Type": "image/jpeg" }, body: await tinyJpeg() });
-      out[1] = put.ok ? { ...out[1], state: "ok" } : { ...out[1], state: "fail", detail: `Backblaze answered ${put.status}. Check that the key is allowed to write to this bucket.` };
-    } catch {
-      out[1] = {
-        ...out[1],
-        state: "fail",
-        detail: "Blocked before it reached Backblaze. The bucket needs a CORS rule that lets this site upload (S3 PUT from this site's address).",
-      };
-    }
-    show();
-
-    if (out[1].state === "ok") {
+    if (rt?.ok) {
       try {
-        await loadImage(data.urls.readUrl);
+        await loadImage(rt.readUrl);
         out[2] = { ...out[2], state: "ok" };
       } catch {
-        out[2] = { ...out[2], state: "fail", detail: "The test photo uploaded but could not be shown." };
+        out[2] = { ...out[2], state: "fail", detail: "The test photo was saved but this browser could not show it." };
       }
     } else {
-      out[2] = { ...out[2], state: "skipped", detail: "Needs a working upload first." };
+      out[2] = { ...out[2], state: "skipped", detail: "Needs the lines above to pass first." };
     }
     show();
     setRunning(false);
@@ -98,7 +69,7 @@ export default function SetupChecks() {
     <section className="rounded-lg border border-neutral-200 p-4 flex flex-col gap-3">
       <div>
         <h2 className="text-sm font-semibold text-neutral-900">Live checks</h2>
-        <p className="text-xs text-neutral-500 mt-1">Run this on the phone you upload from. It stores one tiny test image in the bucket (always the same file) and costs nothing.</p>
+        <p className="text-xs text-neutral-500 mt-1">Run this on the phone you upload from. It saves one tiny test image in the bucket (always the same file) and costs nothing.</p>
       </div>
       <button type="button" onClick={run} disabled={running} className="self-start rounded-full bg-[#a83c8f] px-5 py-2 text-sm font-medium text-white disabled:opacity-50">
         {running ? "Checking…" : "Run checks"}

@@ -1,12 +1,12 @@
 import { NextResponse } from "next/server";
 import Anthropic from "@anthropic-ai/sdk";
-import { checkStorageAccess, createSetupCheckUrls } from "@/lib/storage";
+import { checkStorageAccess, storageRoundTrip } from "@/lib/storage";
 import { getSettings } from "@/lib/listing/server";
 
-// Setup check (behind the login like every route). Step 1 here: can the server reach the bucket
-// with these keys? If so it returns a signed upload and read link so the browser can prove that
-// uploads work from the phone too (that part needs the bucket's CORS rule). It also checks the
-// AI key by looking up the configured model, which costs nothing. Never returns secret values.
+// Setup check (behind the login like every route). Storage: can the app reach the bucket with these
+// keys, and can it save and read a file? If so it returns a link to the test image so the browser
+// can show it, the same way the app shows photos. AI: looks up the configured model, which costs
+// nothing. Never returns secret values.
 export const maxDuration = 30;
 
 async function checkAi(model: string): Promise<{ ok: true } | { ok: false; problem: string }> {
@@ -25,7 +25,7 @@ async function checkAi(model: string): Promise<{ ok: true } | { ok: false; probl
 
 export async function POST() {
   const settings = await getSettings();
-  const [storage, ai] = await Promise.all([checkStorageAccess(), checkAi(settings.aiModel)]);
-  const urls = storage.ok ? await createSetupCheckUrls() : null;
-  return NextResponse.json({ storage, ai, aiModel: settings.aiModel, urls });
+  const [access, ai] = await Promise.all([checkStorageAccess(), checkAi(settings.aiModel)]);
+  const roundTrip = access.ok ? await storageRoundTrip() : null;
+  return NextResponse.json({ access, roundTrip, ai, aiModel: settings.aiModel });
 }

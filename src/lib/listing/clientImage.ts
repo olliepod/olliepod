@@ -4,6 +4,8 @@
 
 export const SEPARATOR_TEXT = "OLLIEPOD:NEXT";
 export const MAX_SIDE = 2048;
+/** Keep in step with MAX_PHOTO_BYTES on the server (4 MB), with a little room to spare. */
+export const MAX_BYTES = 3_800_000;
 const QR_SIDE = 1280;
 
 export interface ProcessedPhoto {
@@ -82,8 +84,17 @@ export async function processPhoto(file: File): Promise<ProcessedPhoto> {
   try {
     const isSeparator = await detectSeparator(bitmap);
     // A separator card only needs to be recognisable, so keep it small.
-    const canvas = drawScaled(bitmap, isSeparator ? 800 : MAX_SIDE);
-    const blob = await toJpeg(canvas, 0.85);
+    let canvas = drawScaled(bitmap, isSeparator ? 800 : MAX_SIDE);
+    let blob = await toJpeg(canvas, 0.85);
+    // Stay under the app's upload limit: lower the quality, then the size, for very detailed photos.
+    for (const quality of [0.7, 0.55]) {
+      if (blob.size <= MAX_BYTES) break;
+      blob = await toJpeg(canvas, quality);
+    }
+    if (blob.size > MAX_BYTES) {
+      canvas = drawScaled(bitmap, 1400);
+      blob = await toJpeg(canvas, 0.7);
+    }
     return { blob, width: canvas.width, height: canvas.height, capturedAt, isSeparator };
   } finally {
     bitmap.close();
