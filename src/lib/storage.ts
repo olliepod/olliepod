@@ -28,6 +28,11 @@ function getClient() {
     region: regionFromEndpoint(endpoint),
     endpoint,
     credentials: { accessKeyId, secretAccessKey },
+    // Newer AWS SDKs add CRC32 checksum headers to every upload by default. S3-compatible services
+    // such as Backblaze B2 may refuse them, so only send checksums when an operation requires one
+    // (the behaviour of SDKs before 3.729).
+    requestChecksumCalculation: "WHEN_REQUIRED",
+    responseChecksumValidation: "WHEN_REQUIRED",
   });
 }
 
@@ -151,11 +156,12 @@ export async function checkStorageAccess(): Promise<StorageCheck> {
     await getClient().send(new HeadBucketCommand({ Bucket: process.env.B2_BUCKET_NAME!.trim() }));
     return { ok: true };
   } catch (e) {
-    const err = e as { name?: string; $metadata?: { httpStatusCode?: number }; message?: string };
+    const err = e as { name?: string; $metadata?: { httpStatusCode?: number } };
     const status = err.$metadata?.httpStatusCode;
-    if (status === 403 || status === 401) return { ok: false, problem: "Backblaze refused the key. Check B2_KEY_ID and B2_APPLICATION_KEY, and that the key is allowed to use this bucket." };
-    if (status === 404 || err.name === "NotFound" || err.name === "NoSuchBucket") return { ok: false, problem: "No bucket with that B2_BUCKET_NAME at this B2_ENDPOINT. Check the spelling and that the endpoint is the one shown on the bucket's page." };
-    return { ok: false, problem: `Could not reach Backblaze (${err.name ?? "error"}${status ? ` ${status}` : ""}). Check B2_ENDPOINT.` };
+    const said = `Backblaze said: ${describeS3Error(e)}.`;
+    if (status === 403 || status === 401) return { ok: false, problem: `Backblaze refused the key. Check B2_KEY_ID and B2_APPLICATION_KEY, and that the key is allowed to use this bucket. ${said}` };
+    if (status === 404 || err.name === "NotFound" || err.name === "NoSuchBucket") return { ok: false, problem: `No bucket with that B2_BUCKET_NAME at this B2_ENDPOINT. Check the spelling and that the endpoint is the one shown on the bucket's page. ${said}` };
+    return { ok: false, problem: `Could not reach Backblaze. Check B2_ENDPOINT. ${said}` };
   }
 }
 
@@ -169,11 +175,27 @@ const SETUP_CHECK_IMAGE = Buffer.from(
  * Saves the test image, reads it back, and returns a link the browser can show it from. Proves the
  * key can write and read, which HeadBucket alone does not.
  */
+/** "AccessDenied (403): Access Denied", from an S3 error, for the setup check. No secrets in it. */
+export function describeS3Error(e: unknown): string {
+  const err = e as { name?: string; Code?: string; message?: string; $metadata?: { httpStatusCode?: number } };
+  const code = err.Code ?? err.name ?? "Error";
+  const status = err.$metadata?.httpStatusCode;
+  const message = (err.message ?? "").replace(/\s+/g, " ").trim().slice(0, 200).replace(/\.+$/, "");
+  return `${code}${status ? ` (${status})` : ""}${message && message !== code ? `: ${message}` : ""}`;
+}
+
+/**
+ * Saves the test image, reads it back, and returns a link the browser can show it from. Proves the
+ * key can write and read, which HeadBucket alone does not. Says which step failed and what
+ * Backblaze answered, so a problem can be fixed from one screenshot.
+ */
 export async function storageRoundTrip(): Promise<{ ok: true; readUrl: string } | { ok: false; problem: string }> {
+  let step: "save" | "read" = "save";
   try {
     const bucket = requireStorage();
     const client = getClient();
     await client.send(new PutObjectCommand({ Bucket: bucket, Key: SETUP_CHECK_KEY, Body: SETUP_CHECK_IMAGE, ContentType: "image/jpeg" }));
+    step = "read";
     const got = await client.send(new GetObjectCommand({ Bucket: bucket, Key: SETUP_CHECK_KEY }));
     const bytes = got.Body ? await got.Body.transformToByteArray() : new Uint8Array();
     if (bytes.length !== SETUP_CHECK_IMAGE.length) return { ok: false, problem: "The test photo was saved but came back different." };
@@ -181,7 +203,13 @@ export async function storageRoundTrip(): Promise<{ ok: true; readUrl: string } 
     return { ok: true, readUrl };
   } catch (e) {
     const status = (e as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode;
-    if (status === 401 || status === 403) return { ok: false, problem: "The key can see the bucket but is not allowed to save or read files. Make the key Read and Write." };
-    return { ok: false, problem: `Saving the test photo failed${status ? ` (${status})` : ""}.` };
+    const said = `Backblaze said: ${describeS3Error(e)}.`;
+    if (step === "save" && (status === 401 || status === 403)) {
+      return { ok: false, problem: `Backblaze refused to save the test photo. The key needs Type of access "Read and Write", access to this bucket, and no file name prefix. ${said}` };
+    }
+    if (step === "read" && (status === 401 || status === 403)) {
+      return { ok: false, problem: `The test photo was saved, but Backblaze refused to read it back. The key needs "Read and Write" (not "Write Only"). ${said}` };
+    }
+    return { ok: false, problem: `${step === "save" ? "Saving" : "Reading back"} the test photo failed. ${said}` };
   }
 }
