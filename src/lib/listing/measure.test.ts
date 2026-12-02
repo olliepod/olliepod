@@ -58,6 +58,17 @@ describe("buildPreview", () => {
     expect(rows[0].itemId).toBeNull();
   });
 
+  it("says what it heard and why nothing matched", () => {
+    const rows = buildPreview([entry({ item_number: "501", ptp: 24, length: 30 })], [item({ displayNumber: "503" })], opts);
+    expect(rows[0].warnings).toEqual(["No unsold item is numbered 501. Check the batch's Numbers list for the right number.", "Heard: PTP 24, length 30."]);
+  });
+
+  it("explains that numbers come at finalize when no item has one yet", () => {
+    const rows = buildPreview([entry({ item_number: "501", ptp: 24 })], [], { ...opts, anyNumbered: false });
+    expect(rows[0].warnings[0]).toContain("No item has a number yet");
+    expect(rows[0].warnings[1]).toBe("Heard: PTP 24.");
+  });
+
   it("flags entries with no number or an unreadable number", () => {
     const rows = buildPreview([entry({ ptp: 20 }), entry({ item_number: "five", ptp: 20 })], [item({ displayNumber: "503" })], opts);
     expect(rows.map((r) => r.status)).toEqual(["flagged", "flagged"]);

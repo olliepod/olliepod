@@ -87,6 +87,19 @@ const LABEL: Record<MeasurementField, string> = { ptp: "PTP", waist: "waist", hi
 export interface PreviewOptions {
   titleMax: number;
   brandUppercase: boolean;
+  /** False when no item has a number at all yet (no batch finalized), for a clearer message. */
+  anyNumbered?: boolean;
+}
+
+/** "PTP 24, length 30": what was understood, shown when an entry cannot be matched. */
+function heard(e: MeasurementEntry): string {
+  const bits: string[] = [];
+  if (e.ptp != null) bits.push(`PTP ${e.ptp}`);
+  if (e.waist != null) bits.push(`waist ${e.waist}`);
+  if (e.hips != null) bits.push(`hips ${e.hips}`);
+  if (e.length != null) bits.push(`length ${e.length}`);
+  if (e.ring_size) bits.push(`ring size ${e.ring_size}`);
+  return bits.join(", ");
 }
 
 export function buildPreview(entries: readonly MeasurementEntry[], items: readonly PreviewItem[], opts: PreviewOptions): PreviewRow[] {
@@ -100,13 +113,20 @@ export function buildPreview(entries: readonly MeasurementEntry[], items: readon
     const row: PreviewRow = { index, rawNumber, number, itemId: null, currentTitle: null, fields: {}, newTitle: null, newDescription: null, warnings, status: "flagged" };
     if (e.unparsed_text?.trim()) warnings.push(`Could not understand: “${e.unparsed_text.trim()}”.`);
 
+    const understood = heard(e);
     if (!number) {
       warnings.push(rawNumber ? `“${rawNumber}” is not an item number.` : "No item number found.");
+      if (understood) warnings.push(`Heard: ${understood}.`);
       return row;
     }
     const item = byNumber.get(number);
     if (!item) {
-      warnings.push(`No unsold item is numbered ${number}.`);
+      warnings.push(
+        opts.anyNumbered === false
+          ? `No item has a number yet. Numbers are given when you finalize a batch, so add measurements after finalizing.`
+          : `No unsold item is numbered ${number}. Check the batch's Numbers list for the right number.`,
+      );
+      if (understood) warnings.push(`Heard: ${understood}.`);
       return row;
     }
     row.itemId = item.id;

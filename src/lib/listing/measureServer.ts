@@ -71,8 +71,11 @@ export async function previewMeasurements(text: string, client?: MeasureClient):
   const settings = await getSettings();
   const entries = await parseMeasurementText(text, settings.aiModel, client);
   const numbers = [...new Set(entries.map((e) => normalizeNumber(e.item_number)).filter((n): n is string => !!n))];
-  const items = await liveItemsByNumber(numbers);
-  return buildPreview(entries, items, { titleMax: settings.titleMaxLength, brandUppercase: settings.brandUppercase });
+  const [items, numberedCount] = await Promise.all([
+    liveItemsByNumber(numbers),
+    prisma.wnItem.count({ where: { displayNumber: { not: null }, status: { notIn: ["SOLD", "DELETED", "DRAFT", "APPROVED"] } } }),
+  ]);
+  return buildPreview(entries, items, { titleMax: settings.titleMaxLength, brandUppercase: settings.brandUppercase, anyNumbered: numberedCount > 0 });
 }
 
 const FieldsSchema = z.object({

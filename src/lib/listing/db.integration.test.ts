@@ -23,7 +23,7 @@ import { prisma } from "@/lib/prisma";
 import { createBatch, ensureListingSeeded, groupNewPhotos, mergeItems, registerPhoto, splitItem, BatchLockedError } from "./server";
 import { approveItem, saveItem, unapproveItem, ItemLockedError } from "./review";
 import { finalizeBatch, previewFinalize, unfinalizeBatch, FinalizeError, isVoidedBarcode } from "./finalize";
-import { applyMeasurements, numberForBarcode } from "./measureServer";
+import { applyMeasurements, numberForBarcode, previewMeasurements } from "./measureServer";
 import { readItem } from "./ai";
 import { wipeInventory } from "./wipe";
 import { changeSeries, changeType, changeVintageKind, type CardState } from "./itemDefaults";
@@ -297,6 +297,28 @@ describe.skipIf(!TEST_URL)("listing system against a real database", { timeout: 
     // A draft (unnumbered) item is ignored.
     const draft = await batchWithItems(1, 1);
     expect(await applyMeasurements([{ itemId: draft.itemIds[0], fields: { ptp: 20 } }])).toEqual({ updated: 0 });
+  });
+
+  it("the measurements preview finds finalized items by number, and only those", async () => {
+    const { batchId, itemIds } = await batchWithItems(2, 1);
+    await approveAs(itemIds[0], 500);
+    const entries = [{ item_number: "501", ptp: 24, waist: null, hips: null, length: null, ring_size: null, unparsed_text: null }];
+    const fake = { messages: { parse: vi.fn().mockResolvedValue({ parsed_output: { entries }, stop_reason: "end_turn" }) } };
+
+    // Approved but not finalized: no number yet, so nothing matches, and it says why.
+    let rows = await previewMeasurements("501 pit to pit 24", fake);
+    expect(rows[0].status).toBe("flagged");
+    expect(rows[0].warnings).toEqual(["No item has a number yet. Numbers are given when you finalize a batch, so add measurements after finalizing.", "Heard: PTP 24."]);
+
+    await finalizeBatch(batchId);
+    rows = await previewMeasurements("501 pit to pit 24", fake);
+    expect(rows[0]).toMatchObject({ status: "ok", number: "501", itemId: itemIds[0], fields: { ptp: 24 } });
+    expect(rows[0].newTitle).toBe('501 | TORRID | 2 (2X) PTP 24" | Black Maxi Dress');
+
+    // Once sold, the number no longer matches.
+    await prisma.wnItem.update({ where: { id: itemIds[0] }, data: { status: "SOLD" } });
+    rows = await previewMeasurements("501 pit to pit 24", fake);
+    expect(rows[0].status).toBe("flagged");
   });
 
   it("an AI reading fills only empty fields, marks tag photos and puts the cover first", async () => {
