@@ -28,6 +28,7 @@ import { readItem } from "./ai";
 import { wipeInventory } from "./wipe";
 import { changeSeries, changeType, changeVintageKind, type CardState } from "./itemDefaults";
 import { ensureStandingBucketsSeeded } from "@/lib/buckets";
+import { LabelError, batchLabelPages, lookupScan, singleLabelPage } from "@/lib/labels/server";
 
 const TYPE_FOR_SERIES: Record<number, string> = { 0: "tops", 100: "dresses", 200: "tops", 300: "jackets", 400: "tops", 500: "dresses", 600: "jeans", 700: "bras", 800: "shoes", 900: "jewelry" };
 const blank: CardState = { seriesCode: null, typeKey: null, isNwt: false, accessoryKind: null, vintageKind: null, subCategory: null, condition: null, price: null };
@@ -346,6 +347,63 @@ describe.skipIf(!TEST_URL)("listing system against a real database", { timeout: 
       ["p2", "SIZE_TAG"],
     ]);
     expect((item.aiJson as { reading: { size: string } }).reading.size).toBe("2");
+  });
+
+  // --- labels (Phase 2) --------------------------------------------------------------
+
+  it("labels: a batch prints in stack order with HOLD for unapproved and SOLD for sold items", async () => {
+    const { batchId, itemIds } = await batchWithItems(4, 1);
+    for (const [i, id] of itemIds.entries()) if (i !== 1) await approveAs(id, 500);
+    await expect(batchLabelPages(batchId)).rejects.toThrow("Finalize the batch");
+    await finalizeBatch(batchId);
+    let r = await batchLabelPages(batchId);
+    expect(r.pages).toEqual([
+      { kind: "item", barcodeId: "OP000001", number: "501" },
+      { kind: "hold", stackPosition: 2 },
+      { kind: "item", barcodeId: "OP000002", number: "502" },
+      { kind: "item", barcodeId: "OP000003", number: "503" },
+    ]);
+    expect(r.numbered).toBe(3);
+    await prisma.wnItem.update({ where: { id: itemIds[2] }, data: { status: "SOLD" } });
+    r = await batchLabelPages(batchId);
+    expect(r.pages[2]).toEqual({ kind: "hold", stackPosition: 3, word: "SOLD" });
+  });
+
+  it("labels: reprint one by number or barcode ID; voided IDs are refused and point at the new label", async () => {
+    const { batchId, itemIds } = await batchWithItems(2, 1);
+    for (const id of itemIds) await approveAs(id, 400);
+    await finalizeBatch(batchId); // 401 = OP000001, 402 = OP000002
+    expect((await singleLabelPage("401")).page).toEqual({ kind: "item", barcodeId: "OP000001", number: "401" });
+    expect((await singleLabelPage(" op000002 ")).page).toEqual({ kind: "item", barcodeId: "OP000002", number: "402" });
+    expect((await singleLabelPage("#402")).page).toMatchObject({ number: "402" });
+
+    await unfinalizeBatch(batchId);
+    await finalizeBatch(batchId); // now OP000003, OP000004
+    await expect(singleLabelPage("OP000001")).rejects.toThrow("OP000001 was voided when its batch was un-finalized, so it is never reprinted. Item 401 now has label OP000003: reprint that one.");
+    expect((await singleLabelPage("401")).page).toEqual({ kind: "item", barcodeId: "OP000003", number: "401" });
+
+    await prisma.wnItem.update({ where: { id: itemIds[1] }, data: { status: "SOLD" } });
+    await expect(singleLabelPage("OP000004")).rejects.toThrow("which has sold");
+    await expect(singleLabelPage("402")).rejects.toThrow("No unsold item is numbered 402");
+    await expect(singleLabelPage("OP999999")).rejects.toThrow("No item has the barcode OP999999");
+    await expect(singleLabelPage("hello")).rejects.toBeInstanceOf(LabelError);
+    await expect(singleLabelPage("500")).rejects.toThrow("Type an item number"); // a divider, never an item
+  });
+
+  it("labels: the scan test drops the scanner's Enter, matches items, and explains every failure", async () => {
+    const { batchId, itemIds } = await batchWithItems(1, 1);
+    await approveAs(itemIds[0], 500);
+    await finalizeBatch(batchId);
+
+    const ok = await lookupScan("OP000001\r\n");
+    expect(ok).toMatchObject({ pass: true, kind: "item", number: "501", read: "OP000001⏎⏎", status: "FINALIZED" });
+    expect(await lookupScan("test3")).toMatchObject({ pass: true, kind: "calibration", sample: 3 });
+    expect(await lookupScan("OP999999")).toMatchObject({ pass: false, reason: "No item has the barcode OP999999." });
+    expect(await lookupScan("ОР000001")).toMatchObject({ pass: false }); // Cyrillic look-alikes from a wrong keyboard layout
+    expect(await lookupScan("")).toMatchObject({ pass: false, reason: "Nothing was read." });
+
+    await unfinalizeBatch(batchId);
+    expect(await lookupScan("OP000001")).toMatchObject({ pass: false, reason: expect.stringContaining("was voided") });
   });
 
   it("the wipe clears legacy inventory only and leaves listing data alone", async () => {

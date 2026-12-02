@@ -38,7 +38,14 @@ export default async function FinalizePage({ params }: { params: Promise<{ id: s
       <section>
         <div className="flex items-center justify-between mb-2 print:hidden">
           <h2 className="text-sm font-semibold text-neutral-900">{open ? "What finalize will assign" : "Stack order"}</h2>
-          {!open && <PrintListButton />}
+          {!open && (
+            <span className="flex items-center gap-2">
+              <Link href={`/listing/batches/${id}/labels`} className="rounded-full bg-[#a83c8f] px-4 py-1.5 text-xs font-medium text-white">
+                Labels
+              </Link>
+              <PrintListButton />
+            </span>
+          )}
         </div>
         <h2 className="hidden print:block text-lg font-bold mb-2">{name}: stack order</h2>
         {items.length === 0 ? (

@@ -48,7 +48,8 @@ export interface Shapes {
 
 export type LabelPage =
   | { kind: "item"; barcodeId: string; number: string }
-  | { kind: "hold"; stackPosition: number }
+  /** A gap in the stack: HOLD (not approved) or SOLD (sold since), so labels line up with the pile. */
+  | { kind: "hold"; stackPosition: number; word?: "HOLD" | "SOLD" }
   | { kind: "sample"; code: string; number: string }
   | { kind: "ruler"; lines: string[] };
 
@@ -88,7 +89,7 @@ export function shapesFor(page: LabelPage): Shapes {
       return {
         rects: [],
         texts: [
-          { text: "HOLD", cx: PAGE_W / 2, baseline: 30, size: 34 },
+          { text: page.word ?? "HOLD", cx: PAGE_W / 2, baseline: 30, size: 34 },
           { text: `stack #${page.stackPosition}`, cx: PAGE_W / 2, baseline: 10, size: 13 },
         ],
       };

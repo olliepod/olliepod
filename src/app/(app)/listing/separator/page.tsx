@@ -14,7 +14,12 @@ export default async function SeparatorPage() {
           Print this on plain paper. Photograph it between items so the app knows where one item ends and the
           next begins. Fill the photo with the card.
         </p>
-        <PrintButton />
+        <div className="mt-3 flex justify-center gap-3">
+          <PrintButton />
+          <a href="/api/listing/separator-card" target="_blank" rel="noreferrer" className="mt-3 rounded-full border border-[#a83c8f] px-5 py-2 text-sm text-[#a83c8f]">
+            Open as PDF
+          </a>
+        </div>
       </div>
       <div className="flex flex-col items-center gap-4 bg-white p-8 print:p-0">
         <div className="w-[560px] max-w-full" dangerouslySetInnerHTML={{ __html: svg }} />

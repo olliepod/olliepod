@@ -33,6 +33,9 @@ export default async function ListingHome() {
         <Link href="/listing/measurements" className="text-[#a83c8f] underline">
           Add measurements
         </Link>
+        <Link href="/listing/labels" className="text-[#a83c8f] underline">
+          Labels
+        </Link>
         <Link href="/listing/setup" className="text-[#a83c8f] underline">
           Setup check
         </Link>
