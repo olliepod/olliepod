@@ -171,9 +171,10 @@ export default function ReviewCard({ batchId, item, locked, titleMax, brandUpper
   async function addPhoto(file: File | undefined) {
     if (!file) return;
     setUploading(true);
-    const states = await uploadFiles(batchId, [file], () => {}, { itemId: item.id });
+    const { states, fatal } = await uploadFiles(batchId, [file], () => {}, { itemId: item.id });
     setUploading(false);
-    if (states[0]?.status === "failed") setError(`Photo did not upload: ${states[0].error}`);
+    if (fatal) setError(fatal);
+    else if (states[0]?.status === "failed") setError(`Photo did not upload: ${states[0].error}`);
     router.refresh();
   }
 

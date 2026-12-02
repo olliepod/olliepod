@@ -4,6 +4,7 @@ import { useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { uploadFiles, type UploadState } from "@/lib/listing/clientUpload";
+import { clientKeyFor } from "@/lib/listing/clientImage";
 import {
   deleteItemAction,
   deletePhotoAction,
@@ -44,7 +45,8 @@ function Thumb({ photo, size = 72 }: { photo: WorkspacePhoto; size?: number }) {
 export default function BatchWorkspace({ batchId, locked, unassigned, items }: { batchId: string; locked: boolean; unassigned: WorkspacePhoto[]; items: WorkspaceItem[] }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
-  const [notice, setNotice] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
+  const [notice, setNotice] = useState<{ kind: "ok" | "error"; text: string; setupLink?: boolean } | null>(null);
+  const [fatal, setFatal] = useState<string | null>(null);
   const [uploads, setUploads] = useState<UploadState[]>([]);
   const [uploading, setUploading] = useState(false);
   const lastFiles = useRef<File[]>([]);
@@ -62,16 +64,19 @@ export default function BatchWorkspace({ batchId, locked, unassigned, items }: {
     lastFiles.current = files;
     setUploading(true);
     setNotice(null);
-    const final = await uploadFiles(batchId, files, setUploads);
+    setFatal(null);
+    const result = await uploadFiles(batchId, files, setUploads);
     setUploading(false);
-    const failed = final.filter((s) => s.status === "failed").length;
-    setNotice(failed ? { kind: "error", text: `${failed} photo${failed === 1 ? "" : "s"} did not upload. Tap “Retry failed” to try again.` } : { kind: "ok", text: "Upload finished." });
+    setFatal(result.fatal);
+    const failed = result.states.filter((s) => s.status === "failed").length;
+    if (result.fatal) setNotice({ kind: "error", text: result.fatal, setupLink: true });
+    else setNotice(failed ? { kind: "error", text: `${failed} photo${failed === 1 ? "" : "s"} did not upload. Tap “Retry failed” to try again.` } : { kind: "ok", text: "Upload finished." });
     router.refresh();
   }
 
   function retryFailed() {
-    const failedNames = new Set(uploads.filter((s) => s.status === "failed").map((s) => s.key));
-    void startUpload(lastFiles.current.filter((f) => failedNames.has(`${f.name}|${f.size}|${f.lastModified}`)));
+    const failedKeys = new Set(uploads.filter((s) => s.status === "failed").map((s) => s.key));
+    void startUpload(lastFiles.current.filter((f) => failedKeys.has(clientKeyFor(f))));
   }
 
   const counts = {
@@ -119,6 +124,14 @@ export default function BatchWorkspace({ batchId, locked, unassigned, items }: {
       {notice && (
         <p role="status" className={`rounded-lg px-4 py-2 text-sm ${notice.kind === "error" ? "bg-red-50 text-red-700" : "bg-green-50 text-green-800"}`}>
           {notice.text}
+          {notice.setupLink && (
+            <>
+              {" "}
+              <Link href="/listing/setup" className="underline font-medium">
+                Open Setup check
+              </Link>
+            </>
+          )}
         </p>
       )}
 
@@ -151,17 +164,18 @@ export default function BatchWorkspace({ batchId, locked, unassigned, items }: {
               <div className="h-2 w-full overflow-hidden rounded-full bg-neutral-100">
                 <div className="h-full bg-[#a83c8f] transition-all" style={{ width: `${(counts.done / uploads.length) * 100}%` }} />
               </div>
-              <ul className="max-h-40 overflow-y-auto text-xs text-neutral-600 flex flex-col gap-0.5">
+              {!fatal && <ul className="max-h-40 overflow-y-auto text-xs text-neutral-600 flex flex-col gap-0.5">
                 {uploads
-                  .filter((s) => s.status !== "done" && s.status !== "skipped")
+                  .map((s, i) => ({ s, i }))
+                  .filter(({ s }) => s.status !== "done" && s.status !== "skipped")
                   .slice(0, 40)
-                  .map((s) => (
-                    <li key={s.key} className={s.status === "failed" ? "text-red-600" : ""}>
+                  .map(({ s, i }) => (
+                    <li key={`${i}-${s.key}`} className={s.status === "failed" ? "text-red-600" : ""}>
                       {s.name}: {s.status === "uploading" ? `uploading ${s.progress}%` : s.status === "failed" ? `failed (${s.error})` : s.status}
                     </li>
                   ))}
-              </ul>
-              {counts.failed > 0 && !uploading && (
+              </ul>}
+              {counts.failed > 0 && !uploading && !fatal && (
                 <button type="button" onClick={retryFailed} className="self-start rounded-full border border-[#a83c8f] px-4 py-1.5 text-xs text-[#a83c8f]">
                   Retry failed
                 </button>

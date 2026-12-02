@@ -26,12 +26,15 @@ export default async function ListingHome() {
         </button>
       </form>
 
-      <div className="flex gap-4 text-sm">
+      <div className="flex flex-wrap gap-x-4 gap-y-2 text-sm">
         <Link href="/listing/separator" className="text-[#a83c8f] underline">
           Print the separator card
         </Link>
         <Link href="/listing/measurements" className="text-[#a83c8f] underline">
           Add measurements
+        </Link>
+        <Link href="/listing/setup" className="text-[#a83c8f] underline">
+          Setup check
         </Link>
         <Link href="/listing/wipe" className="text-neutral-500 underline">
           Clean slate (one-time)

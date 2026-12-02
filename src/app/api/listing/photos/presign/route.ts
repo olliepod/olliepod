@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { getBatch } from "@/lib/listing/server";
-import { createListingUploadUrl } from "@/lib/storage";
+import { StorageNotConfiguredError, createListingUploadUrl } from "@/lib/storage";
 
 const Body = z.object({ batchId: z.string().min(1), clientKey: z.string().min(1).max(500) });
 
@@ -14,6 +14,10 @@ export async function POST(request: NextRequest) {
   try {
     return NextResponse.json(await createListingUploadUrl(parsed.data.batchId, parsed.data.clientKey));
   } catch (e) {
+    if (e instanceof StorageNotConfiguredError) {
+      // Not worth retrying: every photo would fail the same way until the settings are added.
+      return NextResponse.json({ error: e.message, code: "storage_not_configured" }, { status: 503 });
+    }
     return NextResponse.json({ error: e instanceof Error ? e.message : "Failed to create upload URL." }, { status: 500 });
   }
 }
