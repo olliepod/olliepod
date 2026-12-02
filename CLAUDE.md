@@ -23,3 +23,16 @@ Ground rules (details in the spec's "Autonomy rules"):
 - Run typecheck, lint and tests before every commit. Commit small and often.
 - Do not redesign existing OlliePod screens; add the Whatnot section beside them.
 - End every phase with an "Ollie's turn" checklist and wait for her pass before the next phase.
+
+## Merging finished work (Ollie's standing rule)
+
+The default branch is `claude/olliepod-web-app-continue-82dxlu`. Vercel deploys production from it.
+
+Never leave finished work on a session branch. At the end of each phase (once Ollie reports a pass), and after every tested set of changes Ollie approves, merge into the default branch without waiting to be asked:
+
+1. On the session branch: typecheck, lint and tests pass (and `npm run test:db` if a local Postgres is available). Everything is committed.
+2. `git fetch origin claude/olliepod-web-app-continue-82dxlu`, merge it into the session branch if it moved, then update the default branch: fast-forward when possible, otherwise a normal merge commit. Push. Never force-push or rewrite the default branch's history.
+3. Confirm the production build: `gh api repos/olliepod/olliepod/commits/<merged sha>/status` must reach `success` from Vercel (poll every minute or so; a build takes a few minutes). If it fails, find the cause, fix it on the session branch and merge again.
+4. Tell Ollie: what was merged, the commit, and that production built (or exactly what failed).
+
+Work Ollie has not approved yet stays on the session branch; say so plainly at the end of the reply.
