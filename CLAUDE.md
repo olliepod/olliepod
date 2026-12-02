@@ -4,7 +4,7 @@
 
 We are adding a Whatnot listing system to OlliePod, phase by phase.
 
-**Current phase: Phase 1 (wipe, batch intake, review, AI listing text) — built 2026-12-01, waiting for Ollie's pass (checklist in the Phase 1 hand-off). Do not start Phase 2 until she reports a pass. Phase 0 passed 2026-12-01.**
+**Current phase: Phase 2 (barcode labels) — not started. Phase 1 passed 2026-12-02. Phase 0 passed 2026-12-01.**
 
 Update this line at the start and end of every phase.
 
