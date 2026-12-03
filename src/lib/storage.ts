@@ -1,5 +1,5 @@
 import "server-only";
-import { S3Client, PutObjectCommand, GetObjectCommand, HeadBucketCommand } from "@aws-sdk/client-s3";
+import { S3Client, PutObjectCommand, GetObjectCommand, HeadBucketCommand, HeadObjectCommand } from "@aws-sdk/client-s3";
 import { createHash } from "node:crypto";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 
@@ -121,6 +121,25 @@ export async function putListingPhoto(batchId: string, clientKey: string, body: 
   const key = listingPhotoKey(batchId, clientKey);
   await getClient().send(new PutObjectCommand({ Bucket: bucket, Key: key, Body: body, ContentType: "image/jpeg" }));
   return key;
+}
+
+/** Saves any listing file (reference copies, generated covers) under `key`. */
+export async function putListingObject(key: string, body: Uint8Array, contentType: string): Promise<void> {
+  const bucket = requireStorage();
+  await getClient().send(new PutObjectCommand({ Bucket: bucket, Key: key, Body: body, ContentType: contentType }));
+}
+
+/** True if `key` is already stored (used to reuse resized reference photos). */
+export async function listingObjectExists(key: string): Promise<boolean> {
+  const bucket = requireStorage();
+  try {
+    await getClient().send(new HeadObjectCommand({ Bucket: bucket, Key: key }));
+    return true;
+  } catch (e) {
+    const status = (e as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode;
+    if (status === 404) return false;
+    throw e;
+  }
 }
 
 /** URL the browser (or Claude) can read a stored photo from: the public URL if set, else a signed one. */
