@@ -45,6 +45,15 @@ Letter paper for the separator card.
   code and NEXT ITEM. Photograph two or three items with the card between them, upload them into a new batch.
   **Expect** "separator cards found" to count each card photo, and Group into items to split at the cards.
 
+## Phase 6: AI cover photos (built 2026-12-03)
+
+The bake-off and approving covers are not hardware tests: they are in the Phase 6 hand-off and do not wait for
+this list. Only this check needs Whatnot, and it can run once Phase 3 pushes listings:
+
+- [ ] **7. Approved covers on Whatnot.** After Phase 3 pushes five items with approved AI covers: open each in
+  Whatnot (Seller Hub, or the app's link). **Expect** the AI cover as the first photo, colours matching the
+  original, the other photos after it.
+
 ## Later phases
 
 Added here as each phase is built.

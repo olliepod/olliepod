@@ -4,7 +4,7 @@
 
 We are adding a Whatnot listing system to OlliePod, phase by phase.
 
-**Current phase: Phase 6 (AI catalog cover images) — waiting for Ollie's inputs (speed target, five sample items, example catalog photos, image API keys). Phase 2 built 2026-12-02, hardware test pending (`docs/PENDING_TESTS.md`). Phase 1 passed 2026-12-02. Phase 0 passed 2026-12-01.**
+**Current phase: Phase 6 (AI catalog cover images) — built 2026-12-03, waiting for Ollie: fal.ai key in Vercel (`FAL_KEY`), run the bake-off and pick a model, approve five covers. Next: Phase 3. Phase 2 built 2026-12-02, hardware test pending (`docs/PENDING_TESTS.md`). Phase 1 passed 2026-12-02. Phase 0 passed 2026-12-01.**
 
 Update this line at the start and end of every phase.
 

@@ -10,3 +10,9 @@ Ollie's inputs for the AI cover images, given on 2026-12-03.
 
 Her targets: as fast as possible without heavy AI cost; as cheap as possible without losing quality (10 cents a photo is
 too much; she did this for free, one at a time, in ChatGPT).
+
+## In the app
+
+Whatnot Listings → **Cover photos**: the model in use, the **Bake-off** (five sample items through each model, side by
+side, rated, then "Use this one"), the **Prompt** (edit, history), and each batch's **Covers** review (original next to
+the cover: Approve, Regenerate, Keep original). One fal.ai key (`FAL_KEY` in Vercel) runs every model.
