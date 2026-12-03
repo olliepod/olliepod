@@ -635,6 +635,8 @@ model WnSetting {
   aiModel         String   @default("claude-haiku-5-5")
   // Provisional (spec "Assumptions"): brand is uppercased in titles.
   brandUppercase  Boolean  @default(true)
+  // Phase 6: the image model Ollie picked in the bake-off (a key from src/lib/covers/candidates.ts).
+  coverCandidateKey String?
   updatedAt       DateTime @updatedAt
 }
 
@@ -739,10 +741,16 @@ model WnItem {
   aiJson   Json?
   aiError  String?
 
+  // Phase 6: which cover goes to Whatnot. NONE until Ollie approves a generated cover or keeps the
+  // original photo; Phase 3 pushes only items whose choice is not NONE.
+  coverChoice     WnCoverChoice @default(NONE)
+  approvedCoverId String?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   photos WnPhoto[]
+  covers WnCover[]
 
   @@index([batchId, stackPosition])
   @@index([status])
@@ -788,4 +796,81 @@ model WnPhoto {
   @@unique([batchId, clientKey])
   @@index([batchId, position])
   @@index([itemId])
+}
+
+// ---------------------------------------------------------------------------
+// Phase 6: AI catalog cover images
+// ---------------------------------------------------------------------------
+
+enum WnCoverStatus {
+  QUEUED // sent to the image service, not started
+  RUNNING
+  READY // image stored in B2
+  FAILED
+}
+
+enum WnCoverChoice {
+  NONE
+  GENERATED // an approved generated cover (WnItem.approvedCoverId)
+  ORIGINAL // keep the original cover photo
+}
+
+// Ollie's catalog prompt. Every save is a new version; the newest is the one in use.
+model WnPromptVersion {
+  id        String   @id @default(cuid())
+  version   Int      @unique
+  text      String
+  note      String?
+  createdAt DateTime @default(now())
+
+  covers WnCover[]
+}
+
+// One bake-off run: the same items through several image models.
+model WnBakeoff {
+  id            String    @id @default(cuid())
+  itemIds       String[]
+  candidateKeys String[]
+  winnerKey     String?
+  chosenAt      DateTime?
+  createdAt     DateTime  @default(now())
+
+  covers WnCover[]
+}
+
+// One generated cover attempt for one item. Kept even when not approved (history, regenerate).
+model WnCover {
+  id     String @id @default(cuid())
+  item   WnItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  itemId String
+
+  bakeoff   WnBakeoff? @relation(fields: [bakeoffId], references: [id], onDelete: SetNull)
+  bakeoffId String?
+
+  candidateKey    String // which model and settings (src/lib/covers/candidates.ts)
+  endpointId      String // the fal.ai endpoint actually called
+  promptVersion   WnPromptVersion @relation(fields: [promptVersionId], references: [id])
+  promptVersionId String
+
+  status       WnCoverStatus @default(QUEUED)
+  falRequestId String?
+  b2Key        String?
+  contentType  String?
+  width        Int?
+  height       Int?
+
+  // Estimated from the model's published price; the exact charge is in fal.ai's Usage page (tagged).
+  estCostUsd  Decimal? @db.Decimal(8, 4)
+  durationMs  Int? // from sending to stored
+  inferenceMs Int? // the model's own time, when reported
+  colorDeltaE Float? // rough colour check against the original cover photo (lower is closer)
+  rating      Int? // Ollie's 1-5 score in the bake-off
+  error       String?
+
+  createdAt   DateTime  @default(now())
+  completedAt DateTime?
+
+  @@index([itemId])
+  @@index([bakeoffId])
+  @@index([status])
 }
