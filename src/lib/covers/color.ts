@@ -58,10 +58,4 @@ export async function coverColorDeltaE(original: Buffer, generated: Buffer): Pro
   return a && b ? Math.round(deltaE(a, b) * 10) / 10 : null;
 }
 
-/** Plain words for the colour check. */
-export function colorVerdict(d: number | null): "close" | "check" | "shifted" | "unknown" {
-  if (d == null) return "unknown";
-  if (d < 10) return "close";
-  if (d < 20) return "check";
-  return "shifted";
-}
+export { colorVerdict } from "./verdict";

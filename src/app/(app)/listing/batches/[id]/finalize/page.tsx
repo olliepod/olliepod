@@ -43,6 +43,9 @@ export default async function FinalizePage({ params }: { params: Promise<{ id: s
               <Link href={`/listing/batches/${id}/labels`} className="rounded-full bg-[#a83c8f] px-4 py-1.5 text-xs font-medium text-white">
                 Labels
               </Link>
+              <Link href={`/listing/batches/${id}/covers`} className="rounded-full bg-[#a83c8f] px-4 py-1.5 text-xs font-medium text-white">
+                Covers
+              </Link>
               <PrintListButton />
             </span>
           )}

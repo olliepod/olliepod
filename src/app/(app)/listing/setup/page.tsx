@@ -18,7 +18,13 @@ const GROUPS: { title: string; rows: Row[] }[] = [
       { name: "B2_PUBLIC_URL", need: "", optional: "Optional. Without it, photos are shown through private links that expire after an hour, which is fine." },
     ],
   },
-  { title: "AI", rows: [{ name: "ANTHROPIC_API_KEY", need: "Reading tags and the Measurements screen" }] },
+  {
+    title: "AI",
+    rows: [
+      { name: "ANTHROPIC_API_KEY", need: "Reading tags and the Measurements screen" },
+      { name: "FAL_KEY", need: "Cover photos (bake-off and covers)" },
+    ],
+  },
   { title: "Whatnot", rows: [{ name: "WHATNOT_API_TOKEN", need: "Pushing listings (Phase 3)" }] },
   {
     title: "App",

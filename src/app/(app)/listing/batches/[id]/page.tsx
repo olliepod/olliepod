@@ -50,6 +50,10 @@ export default async function BatchPage({ params }: { params: Promise<{ id: stri
               <Link href={`/listing/batches/${id}/labels`} className="text-[#a83c8f] underline">
                 Labels
               </Link>
+              {" · "}
+              <Link href={`/listing/batches/${id}/covers`} className="text-[#a83c8f] underline">
+                Covers
+              </Link>
             </>
           )}
         </p>
