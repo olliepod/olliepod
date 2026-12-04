@@ -89,7 +89,7 @@ const ApplySchema = z.array(z.object({ itemId: z.string().min(1), fields: Fields
 
 /**
  * Writes confirmed measurements. Titles and descriptions are rebuilt here from the stored item,
- * never taken from the browser. Items already in Whatnot are updated there in Phase 3 (push).
+ * never taken from the browser. Items already on Whatnot are marked "needs update"; the push screen sends the change (and retries it if Whatnot refuses an edit during a live show).
  */
 export async function applyMeasurements(rawRows: unknown): Promise<{ updated: number }> {
   const rows = ApplySchema.parse(rawRows);
@@ -128,7 +128,7 @@ export async function applyMeasurements(rawRows: unknown): Promise<{ updated: nu
         flaws: item.flaws,
         noFlaws: item.noFlaws,
       });
-      await tx.wnItem.update({ where: { id: itemId }, data: { ...next, title, description } });
+      await tx.wnItem.update({ where: { id: itemId }, data: { ...next, title, description, ...(item.whatnotProductId ? { whatnotSyncPending: true, whatnotSyncError: null } : {}) } });
       updated++;
     }
   });

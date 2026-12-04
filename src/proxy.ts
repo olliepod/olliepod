@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { SESSION_COOKIE, verifySessionToken } from "@/lib/auth";
 
-const PUBLIC_PATHS = ["/login"];
+// /api/cron/* is called by Vercel Cron, not a browser: each route checks the CRON_SECRET itself.
+const PUBLIC_PATHS = ["/login", "/api/cron/"];
 
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;

@@ -11,7 +11,7 @@
     "typecheck": "next typegen && tsc --noEmit",
     "test": "vitest run",
     "whatnot:probe": "NODE_USE_ENV_PROXY=1 tsx scripts/whatnot-probe.mts",
-    "test:db": "vitest run --no-file-parallelism src/lib/listing/db.integration.test.ts src/lib/covers/covers.integration.test.ts"
+    "test:db": "vitest run --no-file-parallelism src/lib/listing/db.integration.test.ts src/lib/covers/covers.integration.test.ts src/lib/listing/push.integration.test.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.16.0",

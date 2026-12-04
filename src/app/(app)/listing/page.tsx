@@ -39,6 +39,21 @@ export default async function ListingHome() {
         <Link href="/listing/covers" className="text-[#a83c8f] underline">
           Cover photos
         </Link>
+        <Link href="/listing/shows" className="text-[#a83c8f] underline">
+          Shows
+        </Link>
+        <Link href="/listing/evergreen" className="text-[#a83c8f] underline">
+          Dividers and 000A
+        </Link>
+        <Link href="/listing/prices" className="text-[#a83c8f] underline">
+          Prices
+        </Link>
+        <Link href="/listing/aging" className="text-[#a83c8f] underline">
+          Aging list
+        </Link>
+        <Link href="/listing/backup" className="text-[#a83c8f] underline">
+          Backups
+        </Link>
         <Link href="/listing/setup" className="text-[#a83c8f] underline">
           Setup check
         </Link>

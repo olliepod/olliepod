@@ -607,6 +607,15 @@ enum WnItemStatus {
   DELETED
 }
 
+// Phase 3: where an item is in the push to Whatnot. NONE = never queued.
+enum WnPushStatus {
+  NONE
+  QUEUED
+  PUSHING
+  PUSHED
+  FAILED
+}
+
 enum WnPhotoKind {
   COVER
   SIZE_TAG
@@ -637,6 +646,11 @@ model WnSetting {
   brandUppercase  Boolean  @default(true)
   // Phase 6: the image model Ollie picked in the bake-off (a key from src/lib/covers/candidates.ts).
   coverCandidateKey String?
+  // Phase 3: the aging list shows items listed longer than this many days.
+  agingDays       Int      @default(30)
+  // Phase 3: last nightly backup to B2 (see src/lib/backup).
+  lastBackupAt    DateTime?
+  lastBackupNote  String?
   updatedAt       DateTime @updatedAt
 }
 
@@ -746,14 +760,29 @@ model WnItem {
   coverChoice     WnCoverChoice @default(NONE)
   approvedCoverId String?
 
+  // Phase 3: push to Whatnot. pushStep is the last step that finished, so a retry resumes where it stopped.
+  pushStatus    WnPushStatus @default(NONE)
+  pushStep      String?
+  pushError     String?
+  pushStartedAt DateTime?
+  pushedAt      DateTime?
+  // True when the title, description, price or condition changed after the push and Whatnot has not heard yet.
+  whatnotSyncPending Boolean  @default(false)
+  whatnotSyncError   String?
+  // Whatnot keeps its own copy of the photos; set when the app has read the product back and seen it.
+  whatnotCopyVerifiedAt DateTime?
+  originalsDeletedAt    DateTime?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   photos WnPhoto[]
   covers WnCover[]
+  showItems WnShowItem[]
 
   @@index([batchId, stackPosition])
   @@index([status])
+  @@index([pushStatus])
   @@index([seriesCode, numberValue, numberSuffix])
 }
 
@@ -873,4 +902,58 @@ model WnCover {
   @@index([itemId])
   @@index([bakeoffId])
   @@index([status])
+}
+
+// ---------------------------------------------------------------------------
+// Phase 3: shows and evergreen items
+// ---------------------------------------------------------------------------
+
+enum WnEvergreenKind {
+  DIVIDER
+  RANDOM_PULL
+}
+
+// The x00 shop dividers and the 000A random pull. Created by Ollie in Whatnot, linked here once.
+// Never numbered and never given a barcode ID or cost.
+model WnEvergreen {
+  id                String          @id @default(cuid())
+  // "000", "100" ... "900" or "000A".
+  slot              String          @unique
+  kind              WnEvergreenKind
+  whatnotProductId  String
+  whatnotVariantId  String?
+  title             String?
+  linkedAt          DateTime        @default(now())
+
+  showItems WnShowItem[]
+}
+
+// A cached copy of a Whatnot show (from GET /shows).
+model WnShow {
+  id               String    @id @default(cuid())
+  whatnotShowId    String    @unique
+  title            String
+  status           String
+  visibility       String?
+  scheduledStartAt DateTime?
+  endedAt          DateTime?
+  syncedAt         DateTime  @default(now())
+
+  items WnShowItem[]
+}
+
+// Which items (or evergreen items) the app has added to which show.
+model WnShowItem {
+  id          String       @id @default(cuid())
+  show        WnShow       @relation(fields: [showId], references: [id], onDelete: Cascade)
+  showId      String
+  item        WnItem?      @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  itemId      String?
+  evergreen   WnEvergreen? @relation(fields: [evergreenId], references: [id], onDelete: Cascade)
+  evergreenId String?
+  addedAt     DateTime     @default(now())
+
+  @@unique([showId, itemId])
+  @@unique([showId, evergreenId])
+  @@index([itemId])
 }

@@ -1,5 +1,5 @@
 import "server-only";
-import { S3Client, PutObjectCommand, GetObjectCommand, HeadBucketCommand, HeadObjectCommand } from "@aws-sdk/client-s3";
+import { S3Client, PutObjectCommand, GetObjectCommand, HeadBucketCommand, HeadObjectCommand, DeleteObjectCommand, ListObjectsV2Command } from "@aws-sdk/client-s3";
 import { createHash } from "node:crypto";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 
@@ -143,11 +143,32 @@ export async function listingObjectExists(key: string): Promise<boolean> {
 }
 
 /** URL the browser (or Claude) can read a stored photo from: the public URL if set, else a signed one. */
-export async function listingPhotoUrl(key: string): Promise<string> {
+export async function listingPhotoUrl(key: string, expiresInSeconds = 3600): Promise<string> {
   const pub = receiptPublicUrl(key);
   if (pub) return pub;
   const bucket = requireStorage();
-  return getSignedUrl(getClient(), new GetObjectCommand({ Bucket: bucket, Key: key }), { expiresIn: 3600 });
+  return getSignedUrl(getClient(), new GetObjectCommand({ Bucket: bucket, Key: key }), { expiresIn: expiresInSeconds });
+}
+
+/** Keys of every stored file whose name starts with `prefix` (used to prune old backups). */
+export async function listObjectKeys(prefix: string): Promise<string[]> {
+  const bucket = requireStorage();
+  const client = getClient();
+  const keys: string[] = [];
+  let token: string | undefined;
+  do {
+    const res = await client.send(new ListObjectsV2Command({ Bucket: bucket, Prefix: prefix, ContinuationToken: token }));
+    for (const o of res.Contents ?? []) if (o.Key) keys.push(o.Key);
+    token = res.IsTruncated ? res.NextContinuationToken : undefined;
+  } while (token);
+  return keys;
+}
+
+/** Deletes stored listing files. Only called after the rules in src/lib/covers/retention.ts have passed. */
+export async function deleteListingObjects(keys: string[]): Promise<void> {
+  const bucket = requireStorage();
+  const client = getClient();
+  for (const Key of keys) await client.send(new DeleteObjectCommand({ Bucket: bucket, Key }));
 }
 
 /** Download a stored photo (used to send it to Claude as base64). */
