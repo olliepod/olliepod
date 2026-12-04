@@ -48,7 +48,9 @@ export function summarizeError(body: unknown): string {
       .map((d: { loc?: unknown[]; msg?: string }) => `${(d.loc ?? []).join(".")}: ${d.msg ?? "?"}`)
       .join("; ");
   }
-  return [b.type, b.title, typeof b.detail === "string" ? b.detail : undefined].filter(Boolean).join(" — ");
+  const errors = (body as { errors?: unknown }).errors;
+  const extra = Array.isArray(errors) && errors.length ? ` [${errors.map((e) => (typeof e === "string" ? e : JSON.stringify(e))).join("; ").slice(0, 400)}]` : "";
+  return [b.type, b.title, typeof b.detail === "string" ? b.detail : undefined].filter(Boolean).join(" — ") + extra;
 }
 
 const KEPT_HEADERS = ["ratelimit-limit", "ratelimit-remaining", "ratelimit-reset", "retry-after", "x-request-id", "content-type", "location"];

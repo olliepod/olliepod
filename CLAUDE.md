@@ -4,7 +4,7 @@
 
 We are adding a Whatnot listing system to OlliePod, phase by phase.
 
-**Current phase: Phase 3 (push to Whatnot, shows, evergreen items) — started 2026-12-04. Phase 6 passed 2026-12-04: GPT Image 2 (low) chosen, "Regenerate at medium" for the odd sloppy cover, 10 of 10 test items have an approved AI cover. Phase 2 built 2026-12-02, hardware test pending (`docs/PENDING_TESTS.md`). Phase 1 passed 2026-12-02. Phase 0 passed 2026-12-01.**
+**Current phase: Phase 3 (push to Whatnot, shows, evergreen items) — built 2026-12-04, Whatnot test pending (`docs/PENDING_TESTS.md`, Phase 3 tests 1-11; do test 1, the Setup page's Whatnot checks, before the first real push). Needs `CRON_SECRET` in Vercel for the nightly backup. Next: Phase 4 (live mode and the pin extension; switch to Opus 5.5 at xhigh first). Phase 6 passed 2026-12-04 (GPT Image 2 low, Regenerate at medium, 10 approved covers). Phase 2 built 2026-12-02, hardware test pending. Phase 1 passed 2026-12-02. Phase 0 passed 2026-12-01.**
 
 Update this line at the start and end of every phase.
 

@@ -765,6 +765,10 @@ model WnItem {
   pushStep      String?
   pushError     String?
   pushStartedAt DateTime?
+  // Whatnot loads photos in the background and refuses to publish until one has arrived. An item waiting for that goes
+  // back in the queue and is tried again after pushRetryAt; pushWaitingSince starts the 10-minute give-up clock.
+  pushRetryAt      DateTime?
+  pushWaitingSince DateTime?
   pushedAt      DateTime?
   // True when the title, description, price or condition changed after the push and Whatnot has not heard yet.
   whatnotSyncPending Boolean  @default(false)

@@ -14,9 +14,11 @@ ADD COLUMN     "lastBackupNote" TEXT;
 -- AlterTable
 ALTER TABLE "WnItem" ADD COLUMN     "originalsDeletedAt" TIMESTAMP(3),
 ADD COLUMN     "pushError" TEXT,
+ADD COLUMN     "pushRetryAt" TIMESTAMP(3),
 ADD COLUMN     "pushStartedAt" TIMESTAMP(3),
 ADD COLUMN     "pushStatus" "WnPushStatus" NOT NULL DEFAULT 'NONE',
 ADD COLUMN     "pushStep" TEXT,
+ADD COLUMN     "pushWaitingSince" TIMESTAMP(3),
 ADD COLUMN     "pushedAt" TIMESTAMP(3),
 ADD COLUMN     "whatnotCopyVerifiedAt" TIMESTAMP(3),
 ADD COLUMN     "whatnotSyncError" TEXT,

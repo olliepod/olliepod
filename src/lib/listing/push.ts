@@ -30,6 +30,11 @@ const rank = (s: string | null | undefined) => (s ? PUSH_STEPS.indexOf(s as Push
 /** At most this many photos go to Whatnot per listing (the cover first). Whatnot documents no limit; 10 is a safe working cap. */
 export const MAX_MEDIA = 10;
 
+/** Whatnot loads photos in the background. After this long without a single photo arriving, the push gives up with a message. */
+export const MEDIA_WAIT_MS = 10 * 60 * 1000;
+/** How long an item waits for its photos before it is tried again. */
+const MEDIA_RETRY_MS = 20 * 1000;
+
 /** A claim older than this is a push that died (closed tab, timeout) and is put back in the queue. */
 const STALE_PUSH_MS = 3 * 60 * 1000;
 
@@ -42,6 +47,8 @@ export interface PushDeps {
   photoUrl: (key: string) => Promise<string>;
   /** Reads an image URL, for the "does Whatnot really hold it" check. Injected for tests. */
   fetchImpl?: typeof fetch;
+  /** Pauses between photo checks. Injected for tests. */
+  wait?: (ms: number) => Promise<void>;
 }
 
 export function defaultPushDeps(): PushDeps {
@@ -164,7 +171,21 @@ export interface PushResult {
   itemId: string;
   ok: boolean;
   skipped?: boolean;
+  /** Everything but publishing is done; Whatnot has not finished loading the photos yet. The item stays in the queue. */
+  waiting?: boolean;
   error?: string;
+}
+
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+/** True once Whatnot holds at least one photo for the product. Looks twice, 2 seconds apart (loading usually takes about 2 seconds). */
+async function photosArrived(api: WhatnotApi, productId: string, wait = sleep): Promise<boolean> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (attempt > 0) await wait(2000);
+    const p = await api.getProductOrNull(productId);
+    if (p && p.media.length > 0) return true;
+  }
+  return false;
 }
 
 export async function pushOne(itemId: string, deps: PushDeps): Promise<PushResult> {
@@ -239,6 +260,20 @@ export async function pushOne(itemId: string, deps: PushDeps): Promise<PushResul
       await prisma.wnItem.update({ where: { id: itemId }, data: { pushStep: "stocked" } });
     }
     if (step < 4) {
+      // Whatnot refuses to publish a product with no photo, and loads photos in the background.
+      if (!(await photosArrived(deps.api, productId, deps.wait))) {
+        const since = item.pushWaitingSince ?? new Date();
+        if (Date.now() - since.getTime() > MEDIA_WAIT_MS) {
+          throw new PushUserError(
+            "Whatnot could not load this item's photos (waited 10 minutes). Check that the photo links work from outside OlliePod: if your photo storage is private, the setup check on the Setup page will say. Press Retry to try again.",
+          );
+        }
+        await prisma.wnItem.update({
+          where: { id: itemId },
+          data: { pushStatus: "QUEUED", pushStep: "stocked", pushRetryAt: new Date(Date.now() + MEDIA_RETRY_MS), pushWaitingSince: since, pushError: null },
+        });
+        return { itemId, ok: false, waiting: true };
+      }
       await deps.api.makeAuction(productId);
       step = 4;
     }
@@ -249,6 +284,8 @@ export async function pushOne(itemId: string, deps: PushDeps): Promise<PushResul
         pushStatus: "PUSHED",
         pushStep: "published",
         pushError: null,
+        pushRetryAt: null,
+        pushWaitingSince: null,
         pushedAt: item.pushedAt ?? new Date(),
         whatnotSyncPending: false,
         whatnotSyncError: null,
@@ -333,15 +370,19 @@ export async function runPushStep(deps: PushDeps, scope: { batchId?: string } = 
     data: { pushStatus: "QUEUED" },
   });
   const next = await prisma.wnItem.findMany({
-    where: { ...(scope.batchId ? { batchId: scope.batchId } : {}), pushStatus: "QUEUED" },
-    orderBy: [{ batchId: "asc" }, { stackPosition: "asc" }],
+    where: {
+      ...(scope.batchId ? { batchId: scope.batchId } : {}),
+      pushStatus: "QUEUED",
+      OR: [{ pushRetryAt: null }, { pushRetryAt: { lte: new Date() } }],
+    },
+    orderBy: [{ pushRetryAt: { sort: "asc", nulls: "first" } }, { batchId: "asc" }, { stackPosition: "asc" }],
     take: limit,
     select: { id: true },
   });
   const failedNow: PushProgress["failedNow"] = [];
   for (const { id } of next) {
     const r = await pushOne(id, deps);
-    if (!r.ok && !r.skipped) failedNow.push({ itemId: id, error: r.error ?? "Failed." });
+    if (!r.ok && !r.skipped && !r.waiting) failedNow.push({ itemId: id, error: r.error ?? "Failed." });
   }
   return { ...(await counts(scope)), processedNow: next.length, failedNow };
 }
@@ -352,7 +393,7 @@ export async function pushProgress(scope: { batchId?: string } = {}) {
 
 /** Retry button: puts a failed item back in the queue. */
 export async function retryItem(itemId: string) {
-  await prisma.wnItem.updateMany({ where: { id: itemId, pushStatus: "FAILED" }, data: { pushStatus: "QUEUED", pushError: null } });
+  await prisma.wnItem.updateMany({ where: { id: itemId, pushStatus: "FAILED" }, data: { pushStatus: "QUEUED", pushError: null, pushRetryAt: null, pushWaitingSince: null } });
 }
 
 // ---------------------------------------------------------------------------
@@ -468,4 +509,50 @@ export async function deleteOriginals(itemId: string, deps: PushDeps, remove: (k
   await remove(keys);
   await prisma.wnItem.update({ where: { id: itemId }, data: { originalsDeletedAt: new Date() } });
   return { ok: true, deleted: keys.length };
+}
+
+// ---------------------------------------------------------------------------
+// Setup check: can Whatnot load photos from our storage?
+// ---------------------------------------------------------------------------
+
+export type IngestCheck = { ok: true; seconds: number; host: string } | { ok: false; problem: string };
+
+/**
+ * Makes a throwaway draft product with the setup-check photo, waits for Whatnot to load it, and deletes the product.
+ * It is never published and never put in a show, so nobody can see or buy it. Run it before the first real push.
+ */
+export async function checkWhatnotCanLoadPhotos(deps: PushDeps, photoKey: string): Promise<IngestCheck> {
+  let productId: string | null = null;
+  try {
+    const profileId = await reducedProfileId(deps.api);
+    const url = await deps.photoUrl(photoKey);
+    const product = await deps.api.createProduct({
+      title: "OlliePod photo check - DO NOT BUY",
+      description: "Temporary product made by OlliePod's setup check. It is deleted a few seconds later.",
+      external_id: `TEST-INGEST-${Date.now()}`,
+      category: { id: "146" },
+      attributes: [],
+      media: [{ url, alt: "setup check" }],
+      dimension_profile: { id: profileId },
+    });
+    productId = product.id;
+    const started = Date.now();
+    const wait = deps.wait ?? sleep;
+    for (let i = 0; i < 15; i++) {
+      await wait(2000);
+      const got = await deps.api.getProductOrNull(productId);
+      if (got && got.media.length > 0) {
+        return { ok: true, seconds: Math.round((Date.now() - started) / 1000), host: new URL(got.media[0].url).hostname };
+      }
+    }
+    return {
+      ok: false,
+      problem:
+        "Whatnot could not load the test photo from your photo storage within 30 seconds. If the storage is private, make the bucket public and set B2_PUBLIC_URL in Vercel to its public address, then run this check again.",
+    };
+  } catch (e) {
+    return { ok: false, problem: describePushError(e) };
+  } finally {
+    if (productId) await deps.api.deleteProduct(productId).catch(() => {});
+  }
 }

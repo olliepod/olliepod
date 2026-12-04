@@ -1,8 +1,10 @@
 import Link from "next/link";
 import { storageProblems } from "@/lib/storage";
 import SetupChecks from "./SetupChecks";
+import WhatnotChecks from "./WhatnotChecks";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 type Row = { name: string; need: string; optional?: string };
 
@@ -25,7 +27,13 @@ const GROUPS: { title: string; rows: Row[] }[] = [
       { name: "FAL_KEY", need: "Cover photos (bake-off and covers)" },
     ],
   },
-  { title: "Whatnot", rows: [{ name: "WHATNOT_API_TOKEN", need: "Pushing listings (Phase 3)" }] },
+  {
+    title: "Whatnot",
+    rows: [
+      { name: "WHATNOT_API_TOKEN", need: "Sending listings to Whatnot" },
+      { name: "CRON_SECRET", need: "The nightly backup (any long random text)" },
+    ],
+  },
   {
     title: "App",
     rows: [
@@ -78,6 +86,7 @@ export default function SetupPage() {
       ))}
 
       <SetupChecks />
+      <WhatnotChecks />
     </div>
   );
 }

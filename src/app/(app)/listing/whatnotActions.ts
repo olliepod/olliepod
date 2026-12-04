@@ -32,7 +32,8 @@ import {
   type BulkPriceFilter,
   type ReaddResult,
 } from "@/lib/listing/shows";
-import { describePushError } from "@/lib/listing/push";
+import { checkWhatnotCanLoadPhotos, describePushError, reducedProfileId, type IngestCheck } from "@/lib/listing/push";
+import { storageRoundTrip } from "@/lib/storage";
 
 export type Result<T = object> = ({ ok: true } & T) | { ok: false; error: string };
 
@@ -147,5 +148,32 @@ export async function backupNowAction(): Promise<Result<{ note: string }>> {
     const r = await runBackup();
     if (!r.ok) throw new PushUserError(r.note);
     return { note: r.note };
+  });
+}
+
+// ---- Setup check --------------------------------------------------------
+
+export interface WhatnotSetupResult {
+  shipping: { ok: true; id: string } | { ok: false; problem: string };
+  photos: IngestCheck | { ok: false; problem: string; skipped: true };
+}
+
+/**
+ * Can the app talk to Whatnot, is the "Reduced" shipping profile there, and can Whatnot load photos from our storage?
+ * The last one makes a throwaway draft product (never published, never in a show) and deletes it.
+ */
+export async function whatnotSetupCheckAction(): Promise<Result<WhatnotSetupResult>> {
+  return run([], async () => {
+    const deps = defaultPushDeps();
+    let shipping: WhatnotSetupResult["shipping"];
+    try {
+      shipping = { ok: true, id: await reducedProfileId(deps.api) };
+    } catch (e) {
+      shipping = { ok: false, problem: describePushError(e) };
+    }
+    if (!shipping.ok) return { shipping, photos: { ok: false, problem: "Fix the shipping line first.", skipped: true } as const };
+    const saved = await storageRoundTrip();
+    if (!saved.ok) return { shipping, photos: { ok: false, problem: `Photo storage is not working yet (${saved.problem})`, skipped: true } as const };
+    return { shipping, photos: await checkWhatnotCanLoadPhotos(deps, "listing/_setup-check/test.jpg") };
   });
 }

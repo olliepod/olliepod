@@ -1,4 +1,5 @@
 import "server-only";
+import { randomUUID } from "node:crypto";
 import { prisma } from "@/lib/prisma";
 import type { Prisma } from "@/generated/prisma/client";
 import { WhatnotApiError } from "@/lib/whatnot/client";
@@ -226,7 +227,7 @@ export async function unlinkEvergreen(slot: string) {
 export async function reupRandomPull(api: WhatnotApi) {
   const pull = await prisma.wnEvergreen.findUnique({ where: { slot: "000A" } });
   if (!pull?.whatnotVariantId) throw new ShowError("Link the 000A random pull first.");
-  await api.setQuantity(pull.whatnotVariantId, RANDOM_PULL_QUANTITY, `reup-000A-${Date.now()}`);
+  await api.setQuantity(pull.whatnotVariantId, RANDOM_PULL_QUANTITY, `reup-000A-${randomUUID()}`);
   return RANDOM_PULL_QUANTITY;
 }
 
@@ -309,7 +310,7 @@ export async function readdToShow(toShowId: string, itemIds: string[], deps: Pus
           out.push({ itemId: id, number, outcome: "no-stock", message: "Whatnot shows 0 in stock. It may have sold, so it was not added." });
           continue;
         }
-        await deps.api.setQuantity(variant.id, 1, `readd-${item.barcodeId}-${Date.now()}`);
+        await deps.api.setQuantity(variant.id, 1, `readd-${item.barcodeId}-${randomUUID()}`);
         restocked = true;
       }
       await deps.api.addToShow(item.whatnotProductId, show.whatnotShowId);

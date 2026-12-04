@@ -28,8 +28,12 @@ import { approveItem, saveItem } from "./review";
 import { finalizeBatch } from "./finalize";
 import { applyMeasurements } from "./measureServer";
 import { changeSeries, changeType, type CardState } from "./itemDefaults";
+import { runBackup } from "@/lib/backup/server";
+import { gunzipSync } from "node:zlib";
 import {
   PUSH_STEPS,
+  MEDIA_WAIT_MS,
+  checkWhatnotCanLoadPhotos,
   deleteOriginals,
   forgetProductScan,
   mediaKeys,
@@ -69,6 +73,7 @@ function freshDeps() {
   deps = {
     api: new WhatnotApi(fake.client()),
     photoUrl: async (key) => `https://b2.example/${key}`,
+    wait: async () => {},
     fetchImpl: (async (url: string | URL | Request) => {
       fetchedUrls.push(String(url));
       return new Response(null, { status: 200 });
@@ -171,7 +176,7 @@ describe.skipIf(!TEST_URL)("push to Whatnot, shows, evergreen, prices (real data
       expect(item.whatnotVariantId).toBe(p.variant.id);
     }
     // Cover first: odd positions lead with their AI cover, then all four original photos; even ones lead with the cover photo.
-    const media = (i: number) => fake.products.get(items[i].whatnotProductId!)!.pendingMedia.map((m) => m.url);
+    const media = (i: number) => fake.products.get(items[i].whatnotProductId!)!.media.map((m) => m.source);
     expect(media(1)[0]).toBe(`https://b2.example/listing/covers/${items[1].id}.jpg`);
     expect(media(1)).toHaveLength(5);
     expect(media(0)).toHaveLength(4);
@@ -497,13 +502,15 @@ describe.skipIf(!TEST_URL)("push to Whatnot, shows, evergreen, prices (real data
     const removed: string[][] = [];
     const remove = async (keys: string[]) => void removed.push(keys);
 
-    // Whatnot has not ingested the photos yet: blocked.
+    // Whatnot is still holding some of the photos back: blocked.
+    const product0 = fake.products.get((await prisma.wnItem.findUniqueOrThrow({ where: { id: ids[0] } })).whatnotProductId!)!;
+    const loaded0 = product0.media.splice(0);
     let r = await deleteOriginals(ids[0], deps, remove);
     expect(r).toMatchObject({ ok: false });
     expect((r as { reason: string }).reason).toMatch(/0 of 4 photos/);
     expect(removed).toHaveLength(0);
 
-    fake.ingestMedia();
+    product0.media.push(...loaded0);
     expect(await verifyWhatnotCopy(ids[0], deps)).toMatchObject({ ok: true });
     expect((await prisma.wnItem.findUniqueOrThrow({ where: { id: ids[0] } })).whatnotCopyVerifiedAt).not.toBeNull();
     expect(fetchedUrls[0]).toMatch(/^https:\/\/images\.whatnot\.com\//);
@@ -517,7 +524,6 @@ describe.skipIf(!TEST_URL)("push to Whatnot, shows, evergreen, prices (real data
 
     // A photo that is not Whatnot's own copy blocks it too.
     const p1 = fake.products.get((await prisma.wnItem.findUniqueOrThrow({ where: { id: ids[1] } })).whatnotProductId!)!;
-    fake.ingestMedia();
     p1.media[0].url = "https://s3.us-west-004.backblazeb2.com/x.jpg";
     expect(await deleteOriginals(ids[1], deps, remove)).toMatchObject({ ok: false });
 
@@ -536,6 +542,94 @@ describe.skipIf(!TEST_URL)("push to Whatnot, shows, evergreen, prices (real data
     await queueForPush({ batchId, itemIds: [ids[0]] }, { includePushed: true });
     await runPushStep(deps, { batchId });
     expect((await prisma.wnItem.findUniqueOrThrow({ where: { id: ids[0] } })).pushError).toMatch(/original photos were deleted/);
+  });
+
+  it("Whatnot has not loaded the photos yet: the item waits in the queue, is not published, and goes through when they arrive", async () => {
+    const { batchId, ids } = await finalizedBatch(2);
+    await chooseCovers(ids, "original");
+    await queueForPush({ batchId });
+    fake.holdMedia = true;
+    const first = await runPushStep(deps, { batchId });
+    expect(first).toMatchObject({ pushed: 0, failed: 0, queued: 2, processedNow: 2, failedNow: [] });
+    let items = await prisma.wnItem.findMany({ where: { batchId }, orderBy: { stackPosition: "asc" } });
+    for (const i of items) {
+      expect(i).toMatchObject({ pushStatus: "QUEUED", pushStep: "stocked", status: "FINALIZED", pushError: null });
+      expect(i.pushRetryAt).not.toBeNull();
+      expect(fake.products.get(i.whatnotProductId!)!.transaction_type).toBeNull(); // nothing published without a photo
+    }
+    // Not tried again until the wait is over, so the loop does not hammer Whatnot.
+    expect(await runPushStep(deps, { batchId })).toMatchObject({ processedNow: 0, queued: 2 });
+
+    // The photos arrive; the wait ends; the same products are published, not recreated.
+    fake.holdMedia = false;
+    await prisma.wnItem.updateMany({ where: { batchId }, data: { pushRetryAt: new Date(Date.now() - 1000) } });
+    expect(await runPushStep(deps, { batchId })).toMatchObject({ pushed: 2, queued: 0, failed: 0 });
+    items = await prisma.wnItem.findMany({ where: { batchId }, orderBy: { stackPosition: "asc" } });
+    expect(items.every((i) => i.pushStatus === "PUSHED" && i.pushRetryAt === null && i.pushWaitingSince === null)).toBe(true);
+    expect(fake.products.size).toBe(2);
+    expect(fake.callsTo("POST", /^\/products$/)).toHaveLength(2);
+    expect([...fake.products.values()].every((p) => p.transaction_type === "auction")).toBe(true);
+  });
+
+  it("photos that never load: after 10 minutes the item fails with a plain message, and Retry starts the wait again", async () => {
+    const { batchId, ids } = await finalizedBatch(1);
+    await chooseCovers(ids, "original");
+    await queueForPush({ batchId });
+    fake.holdMedia = true;
+    await runPushStep(deps, { batchId });
+    await prisma.wnItem.update({ where: { id: ids[0] }, data: { pushWaitingSince: new Date(Date.now() - MEDIA_WAIT_MS - 60_000), pushRetryAt: new Date(Date.now() - 1000) } });
+    const r = await runPushStep(deps, { batchId });
+    expect(r).toMatchObject({ failed: 1, queued: 0 });
+    const item = await prisma.wnItem.findUniqueOrThrow({ where: { id: ids[0] } });
+    expect(item.pushError).toMatch(/could not load this item's photos/);
+    expect(item.pushStep).toBe("stocked");
+    await retryItem(ids[0]);
+    fake.holdMedia = false;
+    expect(await runPushStep(deps, { batchId })).toMatchObject({ pushed: 1, failed: 0 });
+    expect(fake.products.size).toBe(1);
+  });
+
+  it("setup check: a throwaway product proves Whatnot can load photos, and is always deleted", async () => {
+    const ok = await checkWhatnotCanLoadPhotos(deps, "listing/_setup-check/test.jpg");
+    expect(ok).toMatchObject({ ok: true, host: "images.whatnot.com" });
+    expect(fake.products.size).toBe(0);
+    expect(fake.calls.some((c) => c.path.startsWith("/merchandising"))).toBe(false); // never published, never in a show
+
+    fake.holdMedia = true;
+    const bad = await checkWhatnotCanLoadPhotos(deps, "listing/_setup-check/test.jpg");
+    expect(bad.ok).toBe(false);
+    expect((bad as { problem: string }).problem).toMatch(/B2_PUBLIC_URL/);
+    expect(fake.products.size).toBe(0);
+  });
+
+  it("nightly backup: every table is dumped to one gzip file, and old backups are pruned", async () => {
+    await finalizedBatch(1);
+    const stored = new Map<string, Buffer>();
+    stored.set("backups/olliepod-2026-11-01.ndjson.gz", Buffer.from("old"));
+    stored.set("backups/notes.txt", Buffer.from("not a backup"));
+    const now = new Date("2026-12-04T08:00:00Z");
+    const r = await runBackup({
+      now,
+      put: async (k, b) => void stored.set(k, Buffer.from(b)),
+      list: async () => [...stored.keys()],
+      remove: async (keys) => keys.forEach((k) => stored.delete(k)),
+    });
+    expect(r).toMatchObject({ ok: true, key: "backups/olliepod-2026-12-04.ndjson.gz" });
+    expect([...stored.keys()].sort()).toEqual(["backups/notes.txt", "backups/olliepod-2026-12-04.ndjson.gz"]);
+    const lines = gunzipSync(stored.get("backups/olliepod-2026-12-04.ndjson.gz")!).toString().trim().split("\n").map((l) => JSON.parse(l));
+    const tables = new Set(lines.map((l) => l.table));
+    expect(tables.has("WnItem")).toBe(true);
+    expect(tables.has("WnSetting")).toBe(true);
+    expect(tables.has("_prisma_migrations")).toBe(true);
+    const item = lines.find((l) => l.table === "WnItem")!;
+    expect(item.row).toMatchObject({ status: "FINALIZED", seriesCode: 500 });
+    const setting = await prisma.wnSetting.findUniqueOrThrow({ where: { id: "singleton" } });
+    expect(setting.lastBackupAt?.toISOString()).toBe(now.toISOString());
+    expect(setting.lastBackupNote).toMatch(/^OK: \d+ tables/);
+
+    const failing = await runBackup({ now, put: async () => { throw new Error("bucket unreachable"); } });
+    expect(failing).toMatchObject({ ok: false, note: "FAILED: bucket unreachable" });
+    expect((await prisma.wnSetting.findUniqueOrThrow({ where: { id: "singleton" } })).lastBackupNote).toBe("FAILED: bucket unreachable");
   });
 
   it("mediaKeys: cover first, no duplicates, at most 10, hidden and separator photos left out", async () => {

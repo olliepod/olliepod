@@ -15,7 +15,7 @@ export interface FakeProduct {
   external_id: string | null;
   category: { id: string };
   attributes: { id: string; value: string }[];
-  media: { id: string; url: string; alt: string | null }[];
+  media: { id: string; url: string; alt: string | null; source?: string }[];
   pendingMedia: { url: string; alt: string | null }[];
   dimension_profile: { id: string };
   hazardous_material: string | null;
@@ -51,6 +51,10 @@ export class FakeWhatnot {
     { id: "show-2", title: "OlliePod TEST 2", status: "scheduled", visibility: "private", scheduled_start_at: "2026-12-11T18:00:00Z", ended_at: null },
   ];
   /** Products that were already in the seller's catalog before the test (the real one has 5,000+). */
+  /** When true (the default) Whatnot loads a product's pending photos the first time it is read, like the real ~2 second delay. */
+  ingestOnRead = true;
+  /** Set to hold photos back entirely, as if Whatnot could not fetch them. */
+  holdMedia = false;
   private nextId = 700_000_001;
   private nextVariant = 1;
   private failures: Failure[] = [];
@@ -82,7 +86,7 @@ export class FakeWhatnot {
   /** Whatnot ingests images some seconds after create. Tests call this to let that happen. */
   ingestMedia() {
     for (const p of this.products.values()) {
-      for (const m of p.pendingMedia) p.media.push({ id: String(this.nextId++), url: `https://images.whatnot.com/${p.id}/${p.media.length}.jpg`, alt: m.alt });
+      for (const m of p.pendingMedia) p.media.push({ id: String(this.nextId++), url: `https://images.whatnot.com/${p.id}/${p.media.length}.jpg`, alt: m.alt, source: m.url });
       p.pendingMedia = [];
     }
   }
@@ -126,7 +130,7 @@ export class FakeWhatnot {
       external_id: p.external_id,
       category: p.category,
       attributes: p.attributes,
-      media: p.media,
+      media: p.media.map(({ id, url, alt }) => ({ id, url, alt })),
       dimension_profile: p.dimension_profile,
       hazardous_material: p.hazardous_material,
     };
@@ -186,7 +190,10 @@ export class FakeWhatnot {
     if ((m = path.match(/^\/products\/(\d+)$/))) {
       const p = this.products.get(m[1]);
       if (!p) return json(404, { type: "product-not-found", title: "Product not found", status: 404 });
-      if (method === "GET") return json(200, this.publicProduct(p));
+      if (method === "GET") {
+        if (this.ingestOnRead && !this.holdMedia && p.pendingMedia.length) this.ingestMedia();
+        return json(200, this.publicProduct(p));
+      }
       if (method === "DELETE") {
         this.products.delete(p.id);
         return new Response(null, { status: 204 });
@@ -241,7 +248,7 @@ export class FakeWhatnot {
         if (!p.variant.price) missing.push("price");
         if (p.variant.quantity < 1) missing.push("inventory");
         if (!p.description) missing.push("description");
-        if (p.media.length + p.pendingMedia.length === 0) missing.push("image");
+        if (p.media.length === 0) missing.push("image");
         if (missing.length) return json(422, { type: "publish-requirements", title: "Cannot publish", status: 422, detail: `Missing: ${missing.join(", ")}`, errors: missing });
         p.transaction_type = body.transaction_type;
       }
