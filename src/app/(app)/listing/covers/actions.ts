@@ -10,6 +10,7 @@ import {
   chooseWinner,
   createBakeoff,
   generateCover,
+  generateUpgradedCover,
   keepOriginalCover,
   rateCover,
   restorePromptVersion,
@@ -61,6 +62,11 @@ export async function chooseWinnerAction(bakeoffId: string, candidateKey: string
 
 export async function generateCoverAction(batchId: string, itemId: string): Promise<Result> {
   return run([`/listing/batches/${batchId}/covers`], async () => ({ id: (await generateCover(itemId)).id }));
+}
+
+/** "Regenerate at medium": one new cover with the better setting of the chosen model. */
+export async function generateUpgradeAction(batchId: string, itemId: string): Promise<Result> {
+  return run([`/listing/batches/${batchId}/covers`], async () => ({ id: (await generateUpgradedCover(itemId)).id }));
 }
 
 /** Queues a cover for every item in the batch that has no cover choice and no cover in progress or ready. */

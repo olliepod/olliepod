@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import sharp from "sharp";
-import { CANDIDATES, MAX_REFERENCE_PHOTOS, buildInput, candidateByKey } from "./candidates";
+import { CANDIDATES, MAX_REFERENCE_PHOTOS, buildInput, candidateByKey, upgradeFor } from "./candidates";
 import { DEFAULT_PROMPT_V1 } from "./defaultPrompt";
 import { buildCoverPrompt } from "./prompt";
 import { pickSampleItems, type PickableItem } from "./autopick";
@@ -47,6 +47,25 @@ describe("bake-off candidates", () => {
     }
     expect(() => buildInput(c, "P", [])).toThrow("at least one reference photo");
     expect(MAX_REFERENCE_PHOTOS).toBe(3);
+  });
+});
+
+describe("regenerate at medium (decision 2026-12-04)", () => {
+  it("steps GPT Image 2 low up to medium on the same endpoint, and offers nothing for other models", () => {
+    const low = candidateByKey("gpt-image-2-low")!;
+    const up = upgradeFor("gpt-image-2-low")!;
+    expect(up.candidate.key).toBe("gpt-image-2-medium");
+    expect(up.button).toBe("Regenerate at medium");
+    expect(up.candidate.endpointId).toBe(low.endpointId);
+    expect(up.candidate.estCostUsd).toBeGreaterThan(low.estCostUsd);
+    for (const c of CANDIDATES.filter((x) => x.key !== "gpt-image-2-low")) expect(upgradeFor(c.key), c.key).toBeNull();
+    expect(upgradeFor(null)).toBeNull();
+    expect(upgradeFor("no-such-model")).toBeNull();
+  });
+
+  it("GPT Image 2 estimates add up to what Ollie's bake-off really cost: $0.52 for 5 medium + 5 low", () => {
+    const total = 5 * (candidateByKey("gpt-image-2-medium")!.estCostUsd + candidateByKey("gpt-image-2-low")!.estCostUsd);
+    expect(total).toBeCloseTo(0.52, 3);
   });
 });
 

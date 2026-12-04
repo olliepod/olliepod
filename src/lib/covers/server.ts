@@ -4,7 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { listingObjectExists, listingPhotoUrl, putListingObject, readListingPhoto } from "@/lib/storage";
 import { ensureListingSeeded, getSettings } from "@/lib/listing/server";
 import { pickSampleItems } from "./autopick";
-import { CANDIDATES, MAX_REFERENCE_PHOTOS, REFERENCE_MAX_SIDE, buildInput, candidateByKey } from "./candidates";
+import { CANDIDATES, MAX_REFERENCE_PHOTOS, REFERENCE_MAX_SIDE, buildInput, candidateByKey, upgradeFor } from "./candidates";
 import { coverColorDeltaE } from "./color";
 import { DEFAULT_PROMPT_V1 } from "./defaultPrompt";
 import { buildCoverPrompt } from "./prompt";
@@ -309,6 +309,19 @@ export async function generateCover(itemId: string) {
   return queueCover(itemId, settings.coverCandidateKey);
 }
 
+/**
+ * "Regenerate at medium" (decision 2026-12-04): a new cover for one item with the better setting of the
+ * chosen model, for the odd cover that came out sloppy. The chosen model stays the default.
+ */
+export async function generateUpgradedCover(itemId: string) {
+  const settings = await getSettings();
+  if (!settings.coverCandidateKey) throw new CoverError("Pick an image model in the bake-off first.");
+  const up = upgradeFor(settings.coverCandidateKey);
+  if (!up) throw new CoverError("The chosen image model has no better setting to regenerate with.");
+  getProvider();
+  return queueCover(itemId, up.candidate.key);
+}
+
 export async function approveCover(coverId: string) {
   const cover = await prisma.wnCover.findUniqueOrThrow({ where: { id: coverId }, include: { item: true } });
   if (cover.status !== "READY" || !cover.b2Key) throw new CoverError("Only a finished cover can be approved.");
@@ -336,6 +349,12 @@ export async function batchCovers(batchId: string) {
       covers: { orderBy: { createdAt: "desc" }, take: 6 },
     },
   });
+  // An approved cover older than the last six tries still belongs on the screen.
+  const missing = items.filter((i) => i.approvedCoverId && !i.covers.some((c) => c.id === i.approvedCoverId)).map((i) => i.approvedCoverId!);
+  if (missing.length) {
+    const extra = await prisma.wnCover.findMany({ where: { id: { in: missing } } });
+    for (const c of extra) items.find((i) => i.id === c.itemId)?.covers.push(c);
+  }
   const settings = await getSettings();
   return { batch, items, chosenKey: settings.coverCandidateKey };
 }

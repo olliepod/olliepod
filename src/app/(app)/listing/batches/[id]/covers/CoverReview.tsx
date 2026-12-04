@@ -4,7 +4,15 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { colorVerdict } from "@/lib/covers/verdict";
-import { approveCoverAction, generateCoverAction, generateMissingAction, keepOriginalAction, undoChoiceAction, type Result } from "../../../covers/actions";
+import {
+  approveCoverAction,
+  generateCoverAction,
+  generateMissingAction,
+  generateUpgradeAction,
+  keepOriginalAction,
+  undoChoiceAction,
+  type Result,
+} from "../../../covers/actions";
 import { useCoverPolling } from "../../../covers/useCoverPolling";
 
 export interface ReviewRow {
@@ -14,19 +22,38 @@ export interface ReviewRow {
   choice: string;
   approvedCoverId: string | null;
   originalUrl: string;
+  /** The newest finished try (or, before one finishes, the newest try). */
   shown: { id: string; status: string; url: string; deltaE: number | null; error: string | null; model: string } | null;
+  /** Earlier finished tries, newest first; any of them can still be approved. */
+  earlier: { id: string; url: string; deltaE: number | null; model: string }[];
+  /** A new try in progress, or a newer try that failed, while an older cover is shown. */
+  note: { kind: "working" | "failed"; text: string } | null;
   working: string[];
   attempts: number;
 }
 
 const img = "h-56 w-56 rounded object-cover bg-neutral-100";
 
-export default function CoverReview({ batchId, rows, modelLabel }: { batchId: string; rows: ReviewRow[]; modelLabel: string | null }) {
+export default function CoverReview({
+  batchId,
+  rows,
+  modelLabel,
+  upgrade,
+}: {
+  batchId: string;
+  rows: ReviewRow[];
+  modelLabel: string | null;
+  /** "Regenerate at medium", when the chosen model has a better setting. */
+  upgrade: { button: string; cost: string } | null;
+}) {
   const router = useRouter();
   const { error: pollError } = useCoverPolling(rows.flatMap((r) => r.working));
   const [notice, setNotice] = useState<Result | null>(null);
   const [pending, start] = useTransition();
   const todo = rows.filter((r) => r.choice === "NONE").length;
+
+  const approve = (coverId: string, deltaE: number | null) =>
+    (colorVerdict(deltaE) !== "shifted" || confirm("The colour check says this cover's colour shifted. Approve anyway?")) && act(() => approveCoverAction(batchId, coverId));
 
   function act(fn: () => Promise<Result>) {
     start(async () => {
@@ -65,7 +92,7 @@ export default function CoverReview({ batchId, rows, modelLabel }: { batchId: st
               <div className="mb-2 flex flex-wrap items-baseline gap-2">
                 <strong className="text-sm">{r.title || r.number}</strong>
                 <span className="ml-auto text-xs font-medium text-green-800">
-                  {r.choice === "GENERATED" ? "AI cover approved" : r.choice === "ORIGINAL" ? "Keeping the original" : ""}
+                  {r.choice === "GENERATED" ? (approved ? "AI cover approved" : "Earlier try approved (green frame)") : r.choice === "ORIGINAL" ? "Keeping the original" : ""}
                 </span>
               </div>
               <div className="flex flex-wrap gap-4">
@@ -92,21 +119,51 @@ export default function CoverReview({ batchId, rows, modelLabel }: { batchId: st
                     )}
                   </figcaption>
                 </figure>
+                {r.earlier.length > 0 && (
+                  <div>
+                    <div className="flex flex-wrap gap-2">
+                      {r.earlier.map((e) => {
+                        const isApproved = r.choice === "GENERATED" && e.id === r.approvedCoverId;
+                        return (
+                          <figure key={e.id} className="w-24">
+                            <a href={e.url} target="_blank" rel="noreferrer">
+                              {/* eslint-disable-next-line @next/next/no-img-element */}
+                              <img src={e.url} alt={`Earlier cover ${r.number}`} className={`h-24 w-24 rounded object-cover bg-neutral-100 ${isApproved ? "ring-4 ring-green-400" : ""}`} />
+                            </a>
+                            <figcaption className="mt-1 text-[11px] leading-tight text-neutral-500">{e.model}</figcaption>
+                            {!isApproved && (
+                              <button type="button" disabled={pending} onClick={() => approve(e.id, e.deltaE)} className="mt-0.5 text-xs text-[#a83c8f] underline disabled:opacity-50">
+                                Approve this
+                              </button>
+                            )}
+                          </figure>
+                        );
+                      })}
+                    </div>
+                    <p className="mt-1 text-xs text-neutral-500">Earlier tries</p>
+                  </div>
+                )}
               </div>
+              {r.note && <p className={`mt-2 text-xs ${r.note.kind === "failed" ? "text-red-700" : "text-neutral-600"}`}>{r.note.text}</p>}
               <div className="mt-3 flex flex-wrap gap-2 text-sm">
                 {r.shown?.status === "READY" && !approved && (
-                  <button
-                    type="button"
-                    disabled={pending}
-                    onClick={() => (verdict !== "shifted" || confirm("The colour check says this cover's colour shifted. Approve anyway?")) && act(() => approveCoverAction(batchId, r.shown!.id))}
-                    className="rounded-full bg-[#a83c8f] px-4 py-1.5 font-medium text-white disabled:opacity-50"
-                  >
+                  <button type="button" disabled={pending} onClick={() => approve(r.shown!.id, r.shown!.deltaE)} className="rounded-full bg-[#a83c8f] px-4 py-1.5 font-medium text-white disabled:opacity-50">
                     Approve
                   </button>
                 )}
                 <button type="button" disabled={pending || r.working.length > 0} onClick={() => act(() => generateCoverAction(batchId, r.itemId))} className="rounded-full border border-[#a83c8f] px-4 py-1.5 text-[#a83c8f] disabled:opacity-40">
                   {r.shown ? "Regenerate" : "Make cover"}
                 </button>
+                {upgrade && r.shown && (
+                  <button
+                    type="button"
+                    disabled={pending || r.working.length > 0}
+                    onClick={() => act(() => generateUpgradeAction(batchId, r.itemId))}
+                    className="rounded-full border border-[#a83c8f] px-4 py-1.5 text-[#a83c8f] disabled:opacity-40"
+                  >
+                    {upgrade.button} <span className="text-xs opacity-75">· about {upgrade.cost}</span>
+                  </button>
+                )}
                 {r.choice !== "ORIGINAL" && (
                   <button type="button" disabled={pending} onClick={() => act(() => keepOriginalAction(batchId, r.itemId))} className="rounded-full border border-neutral-300 px-4 py-1.5 text-neutral-700">
                     Keep original

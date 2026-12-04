@@ -1,5 +1,6 @@
 // Image models in the bake-off (spec Phase 6 section 1). All run through one fal.ai account
-// (FAL_KEY). Endpoint ids, inputs and prices were read from fal.ai's model pages on 2026-12-03.
+// (FAL_KEY). Endpoint ids, inputs and prices were read from fal.ai's model pages on 2026-12-03;
+// estimates were corrected on 2026-12-04 from what Ollie's bake-off actually cost (fal.ai Usage).
 // Pure: the inputs are built here, the calls are made in server.ts.
 
 export interface Candidate {
@@ -11,8 +12,8 @@ export interface Candidate {
   params: Record<string, unknown>;
   /**
    * Estimated US dollars per cover with 3 reference photos of about 1 megapixel. Flat-priced
-   * models are exact; token-priced OpenAI models are estimates. The real charge per model shows
-   * in fal.ai's Usage page, because every request is tagged with its candidate key.
+   * models are exact; token-priced OpenAI models are estimates. fal.ai's Usage page shows the real
+   * charge per endpoint, so GPT Image 2 medium and low (one endpoint) show as one line there.
    */
   estCostUsd: number;
   priceNote: string;
@@ -25,8 +26,9 @@ export const CANDIDATES: readonly Candidate[] = [
     maker: "OpenAI",
     endpointId: "openai/gpt-image-2/edit",
     params: { quality: "medium", image_size: "square_hd", output_format: "jpeg" },
-    estCostUsd: 0.05,
-    priceNote: "Token-priced: about $0.03 to render a 1024 px image at medium plus about $0.02 for the reference photos and prompt (estimate).",
+    estCostUsd: 0.064,
+    priceNote:
+      "Token-priced. Ollie's bake-off (5 medium + 5 low) cost $0.52 in all; split by render tokens (about $0.032 at medium, $0.008 at low), each also pays about $0.032 to read the photos and prompt (estimate).",
   },
   {
     key: "gpt-image-2-low",
@@ -34,8 +36,8 @@ export const CANDIDATES: readonly Candidate[] = [
     maker: "OpenAI",
     endpointId: "openai/gpt-image-2/edit",
     params: { quality: "low", image_size: "square_hd", output_format: "jpeg" },
-    estCostUsd: 0.025,
-    priceNote: "Token-priced: about $0.01 to render plus about $0.02 for the reference photos and prompt (estimate).",
+    estCostUsd: 0.04,
+    priceNote: "Token-priced: about $0.008 to render plus about $0.032 to read the photos and prompt, the same reading cost as medium (estimate from the bake-off's $0.52).",
   },
   {
     key: "gpt-image-2.5-flare-medium",
@@ -43,8 +45,8 @@ export const CANDIDATES: readonly Candidate[] = [
     maker: "OpenAI",
     endpointId: "openai/gpt-image-2.5/flare/edit",
     params: { quality: "medium", image_size: "square_hd", output_format: "jpeg" },
-    estCostUsd: 0.05,
-    priceNote: "Token-priced like GPT Image 2 (estimate).",
+    estCostUsd: 0.036,
+    priceNote: "Token-priced. Measured: 5 bake-off covers cost $0.18 on fal.ai.",
   },
   {
     key: "nano-banana",
@@ -79,8 +81,8 @@ export const CANDIDATES: readonly Candidate[] = [
     maker: "Black Forest Labs",
     endpointId: "fal-ai/flux-2-pro/edit",
     params: { image_size: "square_hd", output_format: "jpeg" },
-    estCostUsd: 0.075,
-    priceNote: "$0.03 for the output megapixel plus $0.015 per megapixel of reference photos (3 refs).",
+    estCostUsd: 0.06,
+    priceNote: "$0.03 for the output megapixel plus $0.015 per megapixel of reference photos. Measured: 5 bake-off covers cost $0.30.",
   },
   {
     key: "flux-2",
@@ -110,6 +112,20 @@ export function candidateByKey(key: string | null | undefined): Candidate | unde
 export function buildInput(candidate: Candidate, prompt: string, imageUrls: string[]): Record<string, unknown> {
   if (imageUrls.length === 0) throw new Error("A cover needs at least one reference photo.");
   return { ...candidate.params, prompt, image_urls: imageUrls, num_images: 1 };
+}
+
+/**
+ * "Regenerate at medium" (decision 2026-12-04): when the chosen model has a better setting of the same
+ * model, the review screen offers it for single covers that came out sloppy.
+ */
+const UPGRADES: Readonly<Record<string, { key: string; button: string }>> = {
+  "gpt-image-2-low": { key: "gpt-image-2-medium", button: "Regenerate at medium" },
+};
+
+export function upgradeFor(chosenKey: string | null | undefined): { candidate: Candidate; button: string } | null {
+  const up = chosenKey ? UPGRADES[chosenKey] : undefined;
+  const candidate = up && candidateByKey(up.key);
+  return up && candidate ? { candidate, button: up.button } : null;
 }
 
 /** Most reference photos sent per item: the cover photo first, then details (tags included). */

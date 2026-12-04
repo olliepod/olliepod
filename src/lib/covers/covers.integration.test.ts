@@ -51,6 +51,7 @@ import {
   createBakeoff,
   currentPrompt,
   generateCover,
+  generateUpgradedCover,
   getBakeoff,
   keepOriginalCover,
   listPromptVersions,
@@ -179,7 +180,7 @@ describe.skipIf(!TEST_URL)("AI covers against a real database", { timeout: 120_0
     await expect(rateCover(covers[2].id, 6)).rejects.toThrow("1 to 5");
     const summary = summarize(await prisma.wnCover.findMany({ where: { bakeoffId: bakeoff.id } }), keys);
     expect(summary.map((s) => [s.key, s.ready, s.failed, s.pending, s.estCostUsd])).toEqual([
-      ["gpt-image-2-medium", 5, 0, 0, 0.05],
+      ["gpt-image-2-medium", 5, 0, 0, 0.064],
       ["nano-banana", 5, 0, 0, 0.0398],
     ]);
     expect(summary.reduce((n, s) => n + s.rated, 0)).toBe(2);
@@ -224,6 +225,36 @@ describe.skipIf(!TEST_URL)("AI covers against a real database", { timeout: 120_0
     const view = await batchCovers(batchId);
     expect(view!.items.map((i) => i.coverChoice)).toEqual(["GENERATED", "NONE"]);
     expect(view!.chosenKey).toBe("seedream-4.5");
+  });
+
+  it("regenerate at medium: one item steps up from the chosen low model; earlier tries stay approvable", async () => {
+    const { batchId, itemIds } = await finalizedBatch(1);
+    const b = await createBakeoff([itemIds[0]], ["gpt-image-2-low"]);
+    await expect(generateUpgradedCover(itemIds[0])).rejects.toThrow("Pick an image model in the bake-off first");
+    await chooseWinner(b.id, "gpt-image-2-low");
+
+    const low = await generateCover(itemIds[0]);
+    expect(low.candidateKey).toBe("gpt-image-2-low");
+    await runToEnd([low.id]);
+    const medium = await generateUpgradedCover(itemIds[0]);
+    expect(medium).toMatchObject({ candidateKey: "gpt-image-2-medium", endpointId: "openai/gpt-image-2/edit", bakeoffId: null });
+    expect(Number(medium.estCostUsd)).toBe(0.064);
+    await runToEnd([medium.id]);
+    // The chosen model is still low: the next plain regenerate uses it again.
+    expect((await prisma.wnSetting.findUniqueOrThrow({ where: { id: "singleton" } })).coverCandidateKey).toBe("gpt-image-2-low");
+
+    // The earlier low try can still be approved, and stays on the screen even after six newer tries.
+    await approveCover(low.id);
+    for (let n = 0; n < 6; n++) await generateCover(itemIds[0]);
+    const view = await batchCovers(batchId);
+    const covers = view!.items[0].covers;
+    expect(covers.map((c) => c.id)).toContain(low.id);
+    expect(covers.map((c) => c.id)).not.toContain(medium.id); // only the newest six plus the approved one
+    expect(covers).toHaveLength(7);
+
+    // Models without a better setting offer no step-up.
+    await chooseWinner(b.id, "nano-banana");
+    await expect(generateUpgradedCover(itemIds[0])).rejects.toThrow("no better setting");
   });
 
   it("only numbered, unsold items get covers", async () => {
